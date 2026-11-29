@@ -22,6 +22,10 @@
     mock: 'Mock 演示',
     http: 'HTTP 模板',
     'stable-diffusion': 'Stable Diffusion',
+    'volcengine-video': '火山引擎视频',
+    'volcengine-tts': '火山引擎 TTS',
+    'aliyun-kling-video': '阿里云可灵视频',
+    'aliyun-cosyvoice': '阿里云 CosyVoice',
   };
 
   const priceUnitMeta = {

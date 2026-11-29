@@ -2,6 +2,32 @@
 
 ## 怎么打开
 
+### 方式一：PowerShell + Node.js（推荐）
+
+后端 `server` 先运行在 `http://localhost:8080`，再打开一个 PowerShell：
+
+```powershell
+cd E:\code_project\opc_ai_creator
+node admin-web/serve.cjs
+```
+
+浏览器打开：
+
+```text
+http://127.0.0.1:5500/index.html?mock=0
+```
+
+如果后台需要连接另一台电脑或服务器上的后端，在地址中增加 `api`
+参数，例如：
+
+```text
+http://127.0.0.1:5500/index.html?mock=0&api=http://192.168.1.20:8080/api/admin
+```
+
+停止静态服务器按 `Ctrl+C`。
+
+### 方式二：VS Code Live Server
+
 用 VS Code 的 **Live Server** 打开 `admin-web/index.html`。
 
 不要直接双击 `index.html`，因为 `mock/*.json` 需要 HTTP 服务才能被 `fetch` 读取。
@@ -13,10 +39,10 @@
   `http://127.0.0.1:5500/index.html?mock=0`
   这时会调 `POST /api/admin/auth/login`，账号 `admin / admin123`。
 
-Mock 开关在 `js/api.js` 里：
+Mock 开关在 `js/api.js` 里；当前管理端默认固定使用真实接口：
 
 ```js
-const USE_MOCK = ... // 默认 true
+const USE_MOCK = false
 ```
 
 ## 文件结构

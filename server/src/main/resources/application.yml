@@ -162,6 +162,48 @@ opc:
       default-format: ${OPC_PROVIDER_VOLCENGINE_TTS_DEFAULT_FORMAT:wav}
       timeout-seconds: ${OPC_PROVIDER_VOLCENGINE_TTS_TIMEOUT_SECONDS:180}
 
+    # --- 阿里云百炼可灵视频 Provider：默认关闭 ---
+    aliyun-video:
+      enabled: ${OPC_PROVIDER_ALIYUN_VIDEO_ENABLED:false}
+      workspace-id: ${OPC_PROVIDER_ALIYUN_VIDEO_WORKSPACE_ID:}
+      base-url: ${OPC_PROVIDER_ALIYUN_VIDEO_BASE_URL:}
+      api-key: ${OPC_PROVIDER_ALIYUN_VIDEO_API_KEY:}
+      model: ${OPC_PROVIDER_ALIYUN_VIDEO_MODEL:kling/kling-v3-omni-video-generation}
+      create-path: ${OPC_PROVIDER_ALIYUN_VIDEO_CREATE_PATH:/api/v1/services/aigc/video-generation/video-synthesis}
+      query-path: ${OPC_PROVIDER_ALIYUN_VIDEO_QUERY_PATH:/api/v1/tasks/{{providerTaskId}}}
+      timeout-seconds: ${OPC_PROVIDER_ALIYUN_VIDEO_TIMEOUT_SECONDS:900}
+      mode: ${OPC_PROVIDER_ALIYUN_VIDEO_MODE:std}
+      duration-seconds: ${OPC_PROVIDER_ALIYUN_VIDEO_DURATION_SECONDS:5}
+      audio: ${OPC_PROVIDER_ALIYUN_VIDEO_AUDIO:false}
+      watermark: ${OPC_PROVIDER_ALIYUN_VIDEO_WATERMARK:false}
+      response-task-id-path: ${OPC_PROVIDER_ALIYUN_VIDEO_RESPONSE_TASK_ID_PATH:output.task_id}
+      response-status-path: ${OPC_PROVIDER_ALIYUN_VIDEO_RESPONSE_STATUS_PATH:output.task_status}
+      response-result-url-path: ${OPC_PROVIDER_ALIYUN_VIDEO_RESPONSE_RESULT_URL_PATH:output.video_url}
+      response-error-code-path: ${OPC_PROVIDER_ALIYUN_VIDEO_RESPONSE_ERROR_CODE_PATH:output.code}
+      response-error-message-path: ${OPC_PROVIDER_ALIYUN_VIDEO_RESPONSE_ERROR_MESSAGE_PATH:output.message}
+      processing-statuses: ${OPC_PROVIDER_ALIYUN_VIDEO_PROCESSING_STATUSES:PENDING,RUNNING}
+      success-statuses: ${OPC_PROVIDER_ALIYUN_VIDEO_SUCCESS_STATUSES:SUCCEEDED}
+      failure-statuses: ${OPC_PROVIDER_ALIYUN_VIDEO_FAILURE_STATUSES:FAILED,CANCELED,UNKNOWN}
+
+    # --- 阿里云百炼 CosyVoice TTS Provider：默认关闭 ---
+    aliyun-tts:
+      enabled: ${OPC_PROVIDER_ALIYUN_TTS_ENABLED:false}
+      workspace-id: ${OPC_PROVIDER_ALIYUN_TTS_WORKSPACE_ID:}
+      base-url: ${OPC_PROVIDER_ALIYUN_TTS_BASE_URL:}
+      api-key: ${OPC_PROVIDER_ALIYUN_TTS_API_KEY:}
+      model: ${OPC_PROVIDER_ALIYUN_TTS_MODEL:cosyvoice-v3-plus}
+      voice: ${OPC_PROVIDER_ALIYUN_TTS_VOICE:longanyang}
+      format: ${OPC_PROVIDER_ALIYUN_TTS_FORMAT:mp3}
+      sample-rate: ${OPC_PROVIDER_ALIYUN_TTS_SAMPLE_RATE:22050}
+      volume: ${OPC_PROVIDER_ALIYUN_TTS_VOLUME:50}
+      rate: ${OPC_PROVIDER_ALIYUN_TTS_RATE:1.0}
+      create-path: ${OPC_PROVIDER_ALIYUN_TTS_CREATE_PATH:/api/v1/services/audio/tts/SpeechSynthesizer}
+      timeout-seconds: ${OPC_PROVIDER_ALIYUN_TTS_TIMEOUT_SECONDS:180}
+      response-audio-url-path: ${OPC_PROVIDER_ALIYUN_TTS_RESPONSE_AUDIO_URL_PATH:output.audio.url}
+      response-audio-base64-path: ${OPC_PROVIDER_ALIYUN_TTS_RESPONSE_AUDIO_BASE64_PATH:output.audio.data}
+      response-error-code-path: ${OPC_PROVIDER_ALIYUN_TTS_RESPONSE_ERROR_CODE_PATH:code}
+      response-error-message-path: ${OPC_PROVIDER_ALIYUN_TTS_RESPONSE_ERROR_MESSAGE_PATH:message}
+
   # --- 支付回调（课设使用共享密钥模拟渠道验签）---
   payment:
     callback-secret: dev-callback-secret

@@ -164,13 +164,14 @@ class MediaUtils {
   // 下载 / 保存
   // ===========================================================================
 
-  /// 把生成的图片或视频下载后保存到本地。
+  /// 把生成的图片、视频或音频下载后保存到本地。
   ///
   /// Web 通过 Blob 触发浏览器下载；Android 通过原生 MediaStore 写入相册。
   static Future<bool> saveToLocal({
     required String url,
     required String filename,
     bool isVideo = false,
+    bool isAudio = false,
   }) async {
     try {
       final response = await Dio().get<List<int>>(
@@ -188,14 +189,22 @@ class MediaUtils {
         return false;
       }
 
-      final extension = _downloadExtension(url, isVideo: isVideo);
+      final extension = _downloadExtension(
+        url,
+        isVideo: isVideo,
+        isAudio: isAudio,
+      );
       final safeName = filename.endsWith('.$extension')
           ? filename
           : '$filename.$extension';
       final ok = await saveMediaBytes(
         bytes: Uint8List.fromList(data),
         fileName: safeName,
-        mimeType: isVideo ? 'video/mp4' : _imageMimeType(extension),
+        mimeType: isVideo
+            ? 'video/mp4'
+            : isAudio
+            ? _audioMimeType(extension)
+            : _imageMimeType(extension),
       );
       lastErrorMessage = ok ? null : '当前平台不支持保存该文件';
       return ok;
@@ -206,15 +215,23 @@ class MediaUtils {
     }
   }
 
-  static String _downloadExtension(String url, {required bool isVideo}) {
+  static String _downloadExtension(
+    String url, {
+    required bool isVideo,
+    required bool isAudio,
+  }) {
     final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
-    for (final extension
-        in isVideo
-            ? const ['mp4', 'webm', 'mov']
-            : const ['png', 'jpg', 'jpeg', 'webp', 'gif']) {
+    final extensions = isVideo
+        ? const ['mp4', 'webm', 'mov']
+        : isAudio
+        ? const ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'opus', 'pcm']
+        : const ['png', 'jpg', 'jpeg', 'webp', 'gif'];
+    for (final extension in extensions) {
       if (path.endsWith('.$extension')) return extension;
     }
-    return isVideo ? 'mp4' : 'png';
+    if (isVideo) return 'mp4';
+    if (isAudio) return 'mp3';
+    return 'png';
   }
 
   static String _imageMimeType(String extension) {
@@ -223,6 +240,17 @@ class MediaUtils {
       'webp' => 'image/webp',
       'gif' => 'image/gif',
       _ => 'image/png',
+    };
+  }
+
+  static String _audioMimeType(String extension) {
+    return switch (extension) {
+      'wav' => 'audio/wav',
+      'm4a' => 'audio/mp4',
+      'aac' => 'audio/aac',
+      'ogg' || 'opus' => 'audio/ogg',
+      'pcm' => 'audio/L16',
+      _ => 'audio/mpeg',
     };
   }
 

@@ -40,4 +40,10 @@ public final class ProviderNames {
 
     /** 阿里云通义万相 */
     public static final String ALIYUN = "aliyun";
+
+    /** 阿里云百炼托管的可灵视频 Provider。 */
+    public static final String ALIYUN_VIDEO = "aliyun-kling-video";
+
+    /** 阿里云百炼 CosyVoice 语音合成 Provider。 */
+    public static final String ALIYUN_TTS = "aliyun-cosyvoice";
 }

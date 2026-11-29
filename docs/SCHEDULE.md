@@ -187,6 +187,7 @@
 | B9 | 个人中心统一统计 | 我 | B2、B3、B4 | `GET /api/profile/stats`、钱包/审核/任务统一口径 | ✅ 已完成并补测试 |
 | B10 | 后端契约与权限审计 | 我 | B0～B9 | 过期详情/列表清理、Profile HTTP 鉴权测试、admin-web 调用路径核对 | ✅ 完整后端测试 47 项通过，未发现管理端主接口路径缺失 |
 | B11 | 火山引擎真实 Provider 接入 | 我 | B4 | Volcengine video/TTS Provider、异步轮询、环境变量配置和契约文档 | 🟡 Provider骨架与本地HTTP测试完成，真实端点字段待填入官方合同 |
+| B12 | 阿里云百炼真实 Provider 接入 | 我 | B4 | 可灵图生视频、CosyVoice TTS、模型目录 Seeder、环境变量与契约文档 | ✅ 代码和本地 HTTP 测试完成；真实调用以账号模型额度为准 |
 
 联调按下面的顺序走：订单列表 → 接单 → 创作任务 → 结果页 → 提交审核 → 钱包/作品。前端先做页面，后端接口 ready 后接真数据；每个模块验收完再进下一个。
 
@@ -234,6 +235,8 @@
 - [x] 后端清理历史异常接单和过期演示数据；Seeder 启动时刷新过期演示 deadline。
 - [x] 后端新增个人中心统计 HTTP 鉴权测试，并核对 admin-web 主要调用路径；完整后端测试 47 项通过。
 - [x] 新增火山引擎视频/TTS Provider、异步轮询框架和 `docs/ai-provider-contract.md`；完整后端测试 54 项通过。
+- [x] 新增阿里云可灵视频与 CosyVoice TTS Provider、模型目录 Seeder 和 `docs/aliyun-provider-contract.md`；完整后端测试 56 项通过。
+- [x] 音频结果页新增播放/暂停、进度条和试听入口；音频下载改为正确的 MP3/音频 MIME，Android 保存到 Music 目录。
 - [ ] 完成 P0-11 最终端到端复验。
 
 ### D.1 P0 状态一致性整改（2026-11-05）

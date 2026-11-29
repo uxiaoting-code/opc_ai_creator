@@ -1,0 +1,379 @@
+package com.opc.server.ai.impl;
+
+import com.opc.server.ai.AiProvider;
+import com.opc.server.ai.AiTaskRequest;
+import com.opc.server.ai.AiTaskResult;
+import com.opc.server.ai.ProgressListener;
+import com.opc.server.ai.ProviderNames;
+import com.opc.server.config.AliyunKlingVideoProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/** Alibaba Cloud Bailian asynchronous Kling image-to-video provider. */
+@Component
+@ConditionalOnProperty(
+        prefix = "opc.provider.aliyun-video",
+        name = "enabled",
+        havingValue = "true")
+public class AliyunKlingVideoProvider implements AiProvider {
+
+    private static final Logger log = LoggerFactory.getLogger(AliyunKlingVideoProvider.class);
+
+    private final AliyunKlingVideoProperties properties;
+    private final ObjectMapper objectMapper;
+    private final HttpClient httpClient;
+
+    public AliyunKlingVideoProvider(AliyunKlingVideoProperties properties,
+                                    ObjectMapper objectMapper) {
+        this.properties = properties;
+        this.objectMapper = objectMapper;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(15))
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .build();
+    }
+
+    @Override
+    public String getName() {
+        return ProviderNames.ALIYUN_VIDEO;
+    }
+
+    @Override
+    public boolean isAvailable() {
+        return properties.isEnabled()
+                && !isBlank(properties.getApiKey())
+                && !isBlank(properties.getModel())
+                && !isBlank(baseUrl())
+                && !isBlank(properties.getCreatePath())
+                && !isBlank(properties.getQueryPath());
+    }
+
+    @Override
+    public AiTaskResult submit(AiTaskRequest request, ProgressListener listener) {
+        long start = System.currentTimeMillis();
+        if (!isAvailable()) {
+            return AiTaskResult.fail(
+                    "Aliyun Kling video provider is not fully configured", elapsed(start));
+        }
+        if (isBlank(request.referenceImageUrl())) {
+            return AiTaskResult.fail(
+                    "Image-to-video requires a public reference image URL", elapsed(start));
+        }
+
+        try {
+            listener.onProgress(5);
+            String body = objectMapper.writeValueAsString(buildSubmitBody(request));
+            HttpRequest httpRequest = HttpRequest.newBuilder(
+                            URI.create(baseUrl() + properties.getCreatePath()))
+                    .timeout(Duration.ofSeconds(properties.getTimeoutSeconds()))
+                    .header("Authorization", "Bearer " + properties.getApiKey())
+                    .header("Content-Type", "application/json")
+                    .header("X-DashScope-Async", "enable")
+                    .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                    .build();
+
+            listener.onProgress(15);
+            HttpResponse<String> response = httpClient.send(
+                    httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            JsonNode root = parse(response.body());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                return AiTaskResult.fail(errorMessage(root, response.statusCode()), elapsed(start));
+            }
+
+            String taskId = extract(root, properties.getResponseTaskIdPath());
+            if (isBlank(taskId)) {
+                return AiTaskResult.fail(
+                        "Aliyun Kling response did not contain output.task_id", elapsed(start));
+            }
+            listener.onProgress(25);
+            log.info("Aliyun Kling video submitted taskNo={} providerTaskId={}",
+                    request.taskNo(), taskId);
+            return AiTaskResult.async(taskId, 10, response.body(), elapsed(start));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return AiTaskResult.fail("Aliyun Kling request interrupted", elapsed(start));
+        } catch (Exception e) {
+            log.warn("Aliyun Kling submit failed taskNo={}: {}", request.taskNo(), e.getMessage());
+            return AiTaskResult.fail("Aliyun Kling call failed: " + e.getMessage(), elapsed(start));
+        }
+    }
+
+    @Override
+    public AiTaskResult query(String providerTaskId) {
+        long start = System.currentTimeMillis();
+        if (isBlank(providerTaskId)) {
+            return AiTaskResult.fail("Aliyun Kling providerTaskId is empty");
+        }
+        try {
+            String path = properties.getQueryPath().replace("{{providerTaskId}}", providerTaskId);
+            HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl() + path))
+                    .timeout(Duration.ofSeconds(properties.getTimeoutSeconds()))
+                    .header("Authorization", "Bearer " + properties.getApiKey())
+                    .GET()
+                    .build();
+            HttpResponse<String> response = httpClient.send(
+                    request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            JsonNode root = parse(response.body());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                return AiTaskResult.fail(errorMessage(root, response.statusCode()), elapsed(start));
+            }
+
+            String status = extract(root, properties.getResponseStatusPath());
+            if (matches(status, properties.getFailureStatuses())) {
+                return AiTaskResult.fail(errorMessage(root, 200), elapsed(start));
+            }
+            if (matches(status, properties.getSuccessStatuses())) {
+                String videoUrl = extract(root, properties.getResponseResultUrlPath());
+                if (isBlank(videoUrl)) {
+                    return AiTaskResult.fail(
+                            "Aliyun Kling task succeeded without video_url", elapsed(start));
+                }
+                return AiTaskResult.ok(providerTaskId, videoUrl, null,
+                        resultJson(providerTaskId, status, root, videoUrl), elapsed(start));
+            }
+            if (matches(status, properties.getProcessingStatuses())) {
+                int progress = "RUNNING".equalsIgnoreCase(status) ? 55 : 20;
+                return AiTaskResult.async(providerTaskId, progress,
+                        resultJson(providerTaskId, status, root, null), elapsed(start));
+            }
+            return AiTaskResult.fail(
+                    "Aliyun Kling returned unsupported task status: " + status, elapsed(start));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return AiTaskResult.fail("Aliyun Kling query interrupted", elapsed(start));
+        } catch (Exception e) {
+            log.warn("Aliyun Kling query failed providerTaskId={}: {}",
+                    providerTaskId, e.getMessage());
+            return AiTaskResult.fail("Aliyun Kling query failed: " + e.getMessage(), elapsed(start));
+        }
+    }
+
+    private Map<String, Object> buildSubmitBody(AiTaskRequest request) {
+        Map<String, Object> input = new LinkedHashMap<>();
+        input.put("prompt", safe(request.prompt()));
+        if (!isBlank(request.negativePrompt())) {
+            input.put("negative_prompt", request.negativePrompt());
+        }
+        input.put("media", java.util.List.of(Map.of(
+                "type", "first_frame",
+                "url", request.referenceImageUrl())));
+
+        Map<String, Object> parameters = new LinkedHashMap<>();
+        parameters.put("mode", normalizeMode(
+                value(request, "mode", "resolution", properties.getMode())));
+        parameters.put("duration", duration(request));
+        parameters.put("audio", booleanValue(request, "audio", properties.isAudio()));
+        parameters.put("watermark", booleanValue(
+                request, "watermark", properties.isWatermark()));
+        String aspectRatio = value(request, "aspectRatio", "ratio", "");
+        if (!isBlank(aspectRatio)) {
+            parameters.put("aspect_ratio", aspectRatio);
+        }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", defaultIfBlank(request.modelName(), properties.getModel()));
+        body.put("input", input);
+        body.put("parameters", parameters);
+        return body;
+    }
+
+    private int duration(AiTaskRequest request) {
+        int duration = intValue(request, properties.getDurationSeconds(),
+                "durationSeconds", "duration");
+        int max = properties.getModel().toLowerCase().contains("v4") ? 30 : 15;
+        return Math.max(3, Math.min(max, duration));
+    }
+
+    private String normalizeMode(String mode) {
+        if (mode == null) {
+            return properties.getMode();
+        }
+        return switch (mode.trim().toLowerCase()) {
+            case "720", "720p", "std" -> "std";
+            case "1080", "1080p", "pro" -> "pro";
+            case "4k" -> "4k";
+            default -> mode.trim();
+        };
+    }
+
+    private String resultJson(String providerTaskId, String status,
+                              JsonNode root, String videoUrl) {
+        try {
+            Map<String, Object> meta = new LinkedHashMap<>();
+            meta.put("provider", getName());
+            meta.put("providerTaskId", providerTaskId);
+            meta.put("status", status);
+            if (videoUrl != null) {
+                meta.put("videoUrl", videoUrl);
+            }
+            JsonNode usage = root == null ? null : root.get("usage");
+            if (usage != null) {
+                meta.put("usage", usage);
+                int[] dimensions = parseSize(usage.path("size").asText(null));
+                if (dimensions != null) {
+                    meta.put("width", dimensions[0]);
+                    meta.put("height", dimensions[1]);
+                }
+                JsonNode duration = usage.get("duration");
+                if (duration != null && duration.isNumber()) {
+                    meta.put("durationSec", duration.asInt());
+                }
+            }
+            meta.put("raw", root);
+            return objectMapper.writeValueAsString(meta);
+        } catch (Exception e) {
+            return "{\"provider\":\"aliyun-kling-video\",\"providerTaskId\":\""
+                    + providerTaskId + "\"}";
+        }
+    }
+
+    private int[] parseSize(String size) {
+        if (isBlank(size)) {
+            return null;
+        }
+        String[] parts = size.toLowerCase().split("[x*]");
+        if (parts.length != 2) {
+            return null;
+        }
+        try {
+            return new int[]{Integer.parseInt(parts[0].trim()), Integer.parseInt(parts[1].trim())};
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private String errorMessage(JsonNode root, int statusCode) {
+        String code = extract(root, properties.getResponseErrorCodePath());
+        String message = extract(root, properties.getResponseErrorMessagePath());
+        if (!isBlank(code) && !isBlank(message)) {
+            return code + ": " + message;
+        }
+        if (!isBlank(message)) {
+            return message;
+        }
+        if (!isBlank(code)) {
+            return code;
+        }
+        return "Aliyun Kling HTTP " + statusCode;
+    }
+
+    private String baseUrl() {
+        if (!isBlank(properties.getBaseUrl())) {
+            return stripTrailingSlash(properties.getBaseUrl());
+        }
+        if (isBlank(properties.getWorkspaceId())) {
+            return "";
+        }
+        return "https://" + properties.getWorkspaceId()
+                + ".cn-beijing.maas.aliyuncs.com";
+    }
+
+    private JsonNode parse(String body) {
+        if (isBlank(body)) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(body);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String extract(JsonNode root, String path) {
+        if (root == null || isBlank(path)) {
+            return null;
+        }
+        JsonNode node = root;
+        for (String part : path.split("\\.")) {
+            if (node == null || node.isMissingNode() || node.isNull()) {
+                return null;
+            }
+            node = node.get(part);
+        }
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return null;
+        }
+        return node.isValueNode() ? node.asText() : node.toString();
+    }
+
+    private String value(AiTaskRequest request, String first, String second, String fallback) {
+        Object value = request.extraParams() == null ? null : request.extraParams().get(first);
+        if (value == null && request.extraParams() != null) {
+            value = request.extraParams().get(second);
+        }
+        return value == null || String.valueOf(value).isBlank()
+                ? fallback : String.valueOf(value);
+    }
+
+    private int intValue(AiTaskRequest request, int fallback, String... keys) {
+        if (request.extraParams() != null) {
+            for (String key : keys) {
+                Object value = request.extraParams().get(key);
+                if (value instanceof Number number) {
+                    return number.intValue();
+                }
+                if (value != null) {
+                    try {
+                        return Integer.parseInt(String.valueOf(value));
+                    } catch (NumberFormatException ignored) {
+                        // Continue to the next alias/fallback.
+                    }
+                }
+            }
+        }
+        return fallback;
+    }
+
+    private boolean booleanValue(AiTaskRequest request, String key, boolean fallback) {
+        Object value = request.extraParams() == null ? null : request.extraParams().get(key);
+        if (value instanceof Boolean bool) {
+            return bool;
+        }
+        return value == null ? fallback : Boolean.parseBoolean(String.valueOf(value));
+    }
+
+    private boolean matches(String value, String csv) {
+        if (isBlank(value) || isBlank(csv)) {
+            return false;
+        }
+        for (String item : csv.split(",")) {
+            if (item.trim().equalsIgnoreCase(value.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private long elapsed(long start) {
+        return System.currentTimeMillis() - start;
+    }
+
+    private static String stripTrailingSlash(String value) {
+        return value.endsWith("/") ? value.substring(0, value.length() - 1) : value;
+    }
+
+    private static String defaultIfBlank(String value, String fallback) {
+        return isBlank(value) ? fallback : value;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static String safe(String value) {
+        return value == null ? "" : value;
+    }
+}

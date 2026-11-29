@@ -113,7 +113,9 @@ public class AiProviderRouter {
 
     public boolean isStrictRealProvider(String providerName) {
         return ProviderNames.VOLCENGINE_VIDEO.equals(providerName)
-                || ProviderNames.VOLCENGINE_TTS.equals(providerName);
+                || ProviderNames.VOLCENGINE_TTS.equals(providerName)
+                || ProviderNames.ALIYUN_VIDEO.equals(providerName)
+                || ProviderNames.ALIYUN_TTS.equals(providerName);
     }
 
     /** 已注册的服务商标识集合，设置页可以展示出来。 */

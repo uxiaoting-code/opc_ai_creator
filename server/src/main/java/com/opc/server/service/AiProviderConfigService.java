@@ -45,7 +45,13 @@ import java.util.UUID;
 public class AiProviderConfigService {
 
     private static final Set<String> ALLOWED_IMPLS =
-            Set.of(ProviderNames.MOCK, ProviderNames.STABLE_DIFFUSION, ProviderNames.HTTP);
+            Set.of(ProviderNames.MOCK,
+                    ProviderNames.STABLE_DIFFUSION,
+                    ProviderNames.HTTP,
+                    ProviderNames.VOLCENGINE_VIDEO,
+                    ProviderNames.VOLCENGINE_TTS,
+                    ProviderNames.ALIYUN_VIDEO,
+                    ProviderNames.ALIYUN_TTS);
 
     private static final Set<String> ALLOWED_HTTP_METHODS =
             Set.of("GET", "POST", "PUT", "PATCH", "DELETE");
@@ -344,7 +350,7 @@ public class AiProviderConfigService {
         String value = (impl == null || impl.isBlank()) ? fallback : impl.trim();
         if (!ALLOWED_IMPLS.contains(value)) {
             throw new BizException(ErrorCode.PROVIDER_IMPL_UNSUPPORTED,
-                    "providerImpl 必须是 mock / stable-diffusion / http");
+                    "providerImpl 必须是受支持的 Provider 标识");
         }
         return value;
     }

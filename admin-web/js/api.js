@@ -2,7 +2,9 @@
 (function (global) {
   'use strict';
 
-  const API_BASE = 'http://localhost:8080/api/admin';
+  const DEFAULT_API_BASE = 'http://localhost:8080/api/admin';
+  const apiBaseParam = new global.URLSearchParams(global.location.search).get('api');
+  const API_BASE = (apiBaseParam || DEFAULT_API_BASE).replace(/\/+$/, '');
   const TOKEN_KEY = 'opc_admin_token';
   const MOCK_ADMIN = {
     id: 2,

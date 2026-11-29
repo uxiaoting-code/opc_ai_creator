@@ -55,3 +55,8 @@ server/data/uploads/
 # H2 本地数据库文件（每次启动都会变，不进版本库）
 server/data/*.db
 server/data/*.trace.db
+
+# 本地环境变量与真实 API Key，绝不能提交
+**/.env
+**/.env.*
+!**/.env.example

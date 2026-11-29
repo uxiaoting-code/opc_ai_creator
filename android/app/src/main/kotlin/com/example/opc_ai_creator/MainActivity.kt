@@ -37,15 +37,16 @@ class MainActivity : FlutterActivity() {
     private fun saveToGallery(bytes: ByteArray, fileName: String, mimeType: String): String {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val isVideo = mimeType.startsWith("video/")
-            val collection = if (isVideo) {
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-            } else {
-                MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val isAudio = mimeType.startsWith("audio/")
+            val collection = when {
+                isVideo -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                isAudio -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                else -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
             }
-            val relativePath = if (isVideo) {
-                "${Environment.DIRECTORY_MOVIES}/OPC AI"
-            } else {
-                "${Environment.DIRECTORY_PICTURES}/OPC AI"
+            val relativePath = when {
+                isVideo -> "${Environment.DIRECTORY_MOVIES}/OPC AI"
+                isAudio -> "${Environment.DIRECTORY_MUSIC}/OPC AI"
+                else -> "${Environment.DIRECTORY_PICTURES}/OPC AI"
             }
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
@@ -65,10 +66,12 @@ class MainActivity : FlutterActivity() {
             return uri.toString()
         }
 
-        val directory = if (mimeType.startsWith("video/")) {
-            getExternalFilesDir(Environment.DIRECTORY_MOVIES)
-        } else {
-            getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+        val directory = when {
+            mimeType.startsWith("video/") ->
+                getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+            mimeType.startsWith("audio/") ->
+                getExternalFilesDir(Environment.DIRECTORY_MUSIC)
+            else -> getExternalFilesDir(Environment.DIRECTORY_PICTURES)
         } ?: filesDir
         directory.mkdirs()
         val target = File(directory, fileName)

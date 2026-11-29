@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:video_player/video_player.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/network/api_exception.dart';
@@ -474,6 +475,7 @@ class _ResultActions extends StatelessWidget {
                     url: AppConfig.resolveAssetUrl(url),
                     filename: 'task_${task.id}',
                     isVideo: task.type == TaskType.imageToVideo,
+                    isAudio: task.type == TaskType.textToAudio,
                   );
                   if (!context.mounted) return;
                   ScaffoldMessenger.of(context)
@@ -542,16 +544,120 @@ class _ResultAction extends StatelessWidget {
   }
 }
 
-class _AudioResult extends StatelessWidget {
+class _AudioResult extends StatefulWidget {
   const _AudioResult({required this.url});
 
   final String url;
 
   @override
+  State<_AudioResult> createState() => _AudioResultState();
+}
+
+class _AudioResultState extends State<_AudioResult> {
+  VideoPlayerController? _controller;
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _initializePlayer();
+  }
+
+  @override
+  void didUpdateWidget(covariant _AudioResult oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _disposeController();
+      _initializePlayer();
+    }
+  }
+
+  Future<void> _initializePlayer() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+
+    final resolvedUrl = AppConfig.resolveAssetUrl(widget.url);
+    if (resolvedUrl.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = '音频地址为空';
+        });
+      }
+      return;
+    }
+
+    final controller = VideoPlayerController.networkUrl(Uri.parse(resolvedUrl));
+    _controller = controller;
+    try {
+      await controller.initialize();
+      if (!mounted || _controller != controller) {
+        await controller.dispose();
+        return;
+      }
+      controller.addListener(_handlePlayerUpdate);
+      setState(() => _loading = false);
+    } catch (error) {
+      if (!mounted || _controller != controller) {
+        await controller.dispose();
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _error = '音频加载失败：$error';
+      });
+    }
+  }
+
+  void _handlePlayerUpdate() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _togglePlayback() async {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+
+    if (controller.value.isPlaying) {
+      await controller.pause();
+      return;
+    }
+
+    if (controller.value.position >= controller.value.duration &&
+        controller.value.duration > Duration.zero) {
+      await controller.seekTo(Duration.zero);
+    }
+    await controller.play();
+  }
+
+  Future<void> _seekTo(double milliseconds) async {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    await controller.seekTo(Duration(milliseconds: milliseconds.round()));
+  }
+
+  void _disposeController() {
+    final controller = _controller;
+    _controller = null;
+    if (controller != null) {
+      controller.removeListener(_handlePlayerUpdate);
+      controller.dispose();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposeController();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Container(
-      height: 200,
-      padding: const EdgeInsets.all(24),
+      constraints: const BoxConstraints(minHeight: 230),
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
       decoration: BoxDecoration(
         gradient: AppColors.goldGradient,
         borderRadius: BorderRadius.circular(AppSpacing.radiusHero),
@@ -566,19 +672,96 @@ class _AudioResult extends StatelessWidget {
             style: Theme.of(context).textTheme.titleLarge
                 ?.copyWith(color: Colors.white),
           ),
-          const SizedBox(height: 6),
-          Text(
-            url,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.8),
-              fontSize: 11,
-            ),
-          ),
+          const SizedBox(height: 18),
+          if (_loading)
+            const CircularProgressIndicator(color: Colors.white)
+          else if (_error != null)
+            Text(
+              _error!,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.9),
+                fontSize: 12,
+              ),
+            )
+          else
+            _buildPlayer(context),
         ],
       ),
     );
+  }
+
+  Widget _buildPlayer(BuildContext context) {
+    final controller = _controller!;
+    final duration = controller.value.duration;
+    final position = controller.value.position;
+    final maxMs = duration.inMilliseconds.toDouble();
+    final currentMs = position.inMilliseconds
+        .clamp(0, duration.inMilliseconds)
+        .toDouble();
+
+    return Row(
+      children: [
+        IconButton.filled(
+          onPressed: _togglePlayback,
+          tooltip: controller.value.isPlaying ? '暂停' : '播放',
+          iconSize: 34,
+          padding: const EdgeInsets.all(14),
+          style: IconButton.styleFrom(
+            backgroundColor: Colors.white,
+            foregroundColor: AppColors.gold,
+          ),
+          icon: Icon(
+            controller.value.isPlaying
+                ? Icons.pause_rounded
+                : Icons.play_arrow_rounded,
+          ),
+        ),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  activeTrackColor: Colors.white,
+                  inactiveTrackColor: Colors.white.withValues(alpha: 0.3),
+                  thumbColor: Colors.white,
+                  overlayColor: Colors.white.withValues(alpha: 0.15),
+                  trackHeight: 3,
+                ),
+                child: Slider(
+                  min: 0,
+                  max: maxMs > 0 ? maxMs : 1,
+                  value: maxMs > 0 ? currentMs : 0,
+                  onChanged: maxMs > 0 ? _seekTo : null,
+                ),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(_formatDuration(position), style: _timeStyle),
+                  Text(_formatDuration(duration), style: _timeStyle),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  TextStyle get _timeStyle => TextStyle(
+    color: Colors.white.withValues(alpha: 0.9),
+    fontSize: 11,
+    fontFeatures: const [FontFeature.tabularFigures()],
+  );
+
+  String _formatDuration(Duration value) {
+    final totalSeconds = value.inSeconds;
+    final minutes = totalSeconds ~/ 60;
+    final seconds = (totalSeconds % 60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
   }
 }
 
