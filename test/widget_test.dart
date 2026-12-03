@@ -13,6 +13,7 @@ import 'package:opc_ai_creator/creator_flow/data/creator_wallet_repository.dart'
 import 'package:opc_ai_creator/creator_flow/models/creator_model.dart';
 import 'package:opc_ai_creator/creator_flow/models/creator_wallet.dart';
 import 'package:opc_ai_creator/creator_flow/pages/profile_page.dart';
+import 'package:opc_ai_creator/creator_flow/widgets/wallet_widgets.dart';
 import 'package:opc_ai_creator/data/models/skill_model.dart';
 import 'package:opc_ai_creator/data/repositories/material_repository.dart';
 import 'package:opc_ai_creator/data/repositories/notification_repository.dart';
@@ -244,7 +245,7 @@ void main() {
       expect(formatFen(-120), '-1.20');
     });
 
-    test('提现流水按资金离开方向展示', () {
+    test('流水余额链按实际可提现变动展示', () {
       final freeze = CreatorWalletTransaction.fromJson({
         'id': 1,
         'transactionNo': 'WT1',
@@ -259,9 +260,23 @@ void main() {
         'amountFen': 6800,
         'balanceAfterFen': 36800,
       });
+      final success = CreatorWalletTransaction.fromJson({
+        'id': 3,
+        'transactionNo': 'WT3',
+        'type': 'WITHDRAW_SUCCESS',
+        'amountFen': 10000,
+        'withdrawableDeltaFen': 0,
+        'balanceBeforeFen': 26800,
+        'balanceAfterFen': 26800,
+      });
 
-      expect(freeze.displayDeltaFen, -10000);
-      expect(income.displayDeltaFen, 6800);
+      expect(freeze.withdrawableDeltaFen, -10000);
+      expect(freeze.balanceBeforeFen, 36800);
+      expect(freeze.balanceAfterFen, 26800);
+      expect(income.withdrawableDeltaFen, 6800);
+      expect(success.withdrawableDeltaFen, 0);
+      expect(success.balanceBeforeFen, 26800);
+      expect(success.balanceAfterFen, 26800);
     });
 
     test('个人统计接口字段保持后端口径', () {
@@ -412,6 +427,37 @@ void main() {
       expect(find.text('选择创作线路'), findsOneWidget);
       expect(find.text('画面风格'), findsNothing);
       expect(find.textContaining('后台 Skill'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('提现成功流水不会显示成第二次扣款', (tester) async {
+      usePhoneViewport(tester);
+      final transaction = CreatorWalletTransaction.fromJson({
+        'id': 3,
+        'transactionNo': 'WT3',
+        'type': 'WITHDRAW_SUCCESS',
+        'amountFen': 10000,
+        'withdrawableDeltaFen': 0,
+        'balanceBeforeFen': 26800,
+        'balanceAfterFen': 26800,
+        'description': '提现成功 · 支付宝',
+        'createdAt': '2026-11-23T10:00:00',
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: WalletTransactionRow(
+              transaction: transaction,
+              showBalance: true,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('¥100.00'), findsOneWidget);
+      expect(find.text('-¥100.00'), findsNothing);
+      expect(find.textContaining('（本次不变）'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

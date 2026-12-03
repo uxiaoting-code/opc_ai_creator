@@ -19,7 +19,7 @@ Color walletTransactionColor(WalletTransactionKind kind) {
     WalletTransactionKind.orderIncome ||
     WalletTransactionKind.withdrawRefund => AppColors.sage,
     WalletTransactionKind.withdrawFreeze => AppColors.gold,
-    WalletTransactionKind.withdrawSuccess => AppColors.statusFailed,
+    WalletTransactionKind.withdrawSuccess => AppColors.taupe,
     WalletTransactionKind.manualAdjust => AppColors.taupe,
     WalletTransactionKind.unknown => AppColors.taupe,
   };
@@ -70,8 +70,12 @@ class WalletTransactionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = walletTransactionColor(transaction.kind);
-    final delta = transaction.displayDeltaFen;
-    final sign = delta > 0 ? '+' : '';
+    final delta = transaction.withdrawableDeltaFen;
+    final isWithdrawSuccess =
+        transaction.kind == WalletTransactionKind.withdrawSuccess;
+    final amountText = isWithdrawSuccess
+        ? '¥${formatFen(transaction.amountFen)}'
+        : _formatBalanceDelta(delta);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -106,7 +110,7 @@ class WalletTransactionRow extends StatelessWidget {
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    '$sign¥${formatFen(delta)}',
+                    amountText,
                     style: TextStyle(
                       color: color,
                       fontSize: 13,
@@ -116,13 +120,15 @@ class WalletTransactionRow extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 4),
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 3,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
                     transaction.typeLabel,
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
-                  const SizedBox(width: 8),
                   Text(
                     formatWalletDate(
                       transaction.createdAt,
@@ -130,13 +136,13 @@ class WalletTransactionRow extends StatelessWidget {
                     ),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
-                  if (showBalance) ...[
-                    const Spacer(),
+                  if (showBalance)
                     Text(
-                      '余额 ¥${formatFen(transaction.balanceAfterFen)}',
+                      isWithdrawSuccess
+                          ? '可提现 ¥${formatFen(transaction.balanceBeforeFen)}（本次不变）'
+                          : '可提现 ¥${formatFen(transaction.balanceBeforeFen)} → ¥${formatFen(transaction.balanceAfterFen)}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
-                  ],
                 ],
               ),
             ],
@@ -144,5 +150,11 @@ class WalletTransactionRow extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  String _formatBalanceDelta(int delta) {
+    if (delta > 0) return '+¥${formatFen(delta)}';
+    if (delta < 0) return '-¥${formatFen(-delta)}';
+    return '¥0.00';
   }
 }

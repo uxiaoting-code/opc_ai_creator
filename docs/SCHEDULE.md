@@ -237,6 +237,7 @@
 - [x] 新增火山引擎视频/TTS Provider、异步轮询框架和 `docs/ai-provider-contract.md`；完整后端测试 54 项通过。
 - [x] 新增阿里云可灵视频与 CosyVoice TTS Provider、模型目录 Seeder 和 `docs/aliyun-provider-contract.md`；完整后端测试 56 项通过。
 - [x] 音频结果页新增播放/暂停、进度条和试听入口；音频下载改为正确的 MP3/音频 MIME，Android 保存到 Music 目录。
+- [x] 修正钱包流水可提现余额链：提现成功不再重复扣减，接口补充变动前余额和可提现变动，流水页展示每笔前后余额。
 - [ ] 完成 P0-11 最终端到端复验。
 
 ### D.1 P0 状态一致性整改（2026-11-05）

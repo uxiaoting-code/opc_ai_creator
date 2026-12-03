@@ -144,9 +144,19 @@ class _WalletTransactionsPageState extends State<WalletTransactionsPage> {
         if (index == 0) {
           return Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: Text(
-              '共 $_total 笔现金变动，按时间倒序排列',
-              style: Theme.of(context).textTheme.bodySmall,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '共 $_total 笔现金变动，最新记录在上',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '余额按“变动前 → 变动后”展示；提现成功只结算冻结资金，不会再次减少可提现余额。',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
             ),
           );
         }

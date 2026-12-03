@@ -137,6 +137,8 @@ class CreatorWalletTransaction {
     required this.kind,
     required this.typeLabel,
     required this.amountFen,
+    required this.withdrawableDeltaFen,
+    required this.balanceBeforeFen,
     required this.balanceAfterFen,
     required this.description,
     this.referenceType,
@@ -149,39 +151,59 @@ class CreatorWalletTransaction {
   final WalletTransactionKind kind;
   final String typeLabel;
   final int amountFen;
+
+  /// 本笔流水真正造成的可提现余额变化，可能为负数或 0。
+  final int withdrawableDeltaFen;
+
+  /// 本笔完成前的可提现余额。
+  final int balanceBeforeFen;
+
+  /// 本笔完成后的可提现余额。
   final int balanceAfterFen;
   final String description;
   final String? referenceType;
   final int? referenceId;
   final DateTime? createdAt;
 
-  /// 展示用的现金方向。提现冻结和提现成功都代表资金离开展现余额。
-  int get displayDeltaFen {
-    return switch (kind) {
-      WalletTransactionKind.withdrawFreeze ||
-      WalletTransactionKind.withdrawSuccess => -amountFen.abs(),
-      WalletTransactionKind.orderIncome ||
-      WalletTransactionKind.withdrawRefund => amountFen.abs(),
-      WalletTransactionKind.manualAdjust ||
-      WalletTransactionKind.unknown => amountFen,
-    };
-  }
+  /// 兼容旧页面命名；新代码应直接使用 [withdrawableDeltaFen]。
+  int get displayDeltaFen => withdrawableDeltaFen;
 
   factory CreatorWalletTransaction.fromJson(Map<String, dynamic> json) {
     final rawType = json['type'] as String?;
     final kind = WalletTransactionKind.fromValue(rawType);
+    final amountFen = (json['amountFen'] as num?)?.toInt() ?? 0;
+    final balanceAfterFen = (json['balanceAfterFen'] as num?)?.toInt() ?? 0;
+    final withdrawableDeltaFen =
+        (json['withdrawableDeltaFen'] as num?)?.toInt() ??
+        _fallbackDelta(kind, amountFen);
+    final balanceBeforeFen =
+        (json['balanceBeforeFen'] as num?)?.toInt() ??
+        balanceAfterFen - withdrawableDeltaFen;
     return CreatorWalletTransaction(
       id: (json['id'] as num?)?.toInt() ?? 0,
       transactionNo: json['transactionNo'] as String? ?? '',
       kind: kind,
       typeLabel: json['typeLabel'] as String? ?? kind.label,
-      amountFen: (json['amountFen'] as num?)?.toInt() ?? 0,
-      balanceAfterFen: (json['balanceAfterFen'] as num?)?.toInt() ?? 0,
+      amountFen: amountFen,
+      withdrawableDeltaFen: withdrawableDeltaFen,
+      balanceBeforeFen: balanceBeforeFen,
+      balanceAfterFen: balanceAfterFen,
       description: json['description'] as String? ?? '钱包变动',
       referenceType: json['referenceType'] as String?,
       referenceId: (json['referenceId'] as num?)?.toInt(),
       createdAt: parseWalletDate(json['createdAt']),
     );
+  }
+
+  static int _fallbackDelta(WalletTransactionKind kind, int amountFen) {
+    return switch (kind) {
+      WalletTransactionKind.orderIncome ||
+      WalletTransactionKind.withdrawRefund ||
+      WalletTransactionKind.manualAdjust => amountFen,
+      WalletTransactionKind.withdrawFreeze => -amountFen,
+      WalletTransactionKind.withdrawSuccess ||
+      WalletTransactionKind.unknown => 0,
+    };
   }
 }
 

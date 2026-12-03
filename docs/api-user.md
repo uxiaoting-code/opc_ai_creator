@@ -118,7 +118,7 @@ PENDING → REJECTED
 |---|---|---|
 | `ORDER_INCOME` | 订单审核通过收入 | 入账 |
 | `WITHDRAW_FREEZE` | 提现冻结 | 冻结 |
-| `WITHDRAW_SUCCESS` | 提现成功 | 扣减 |
+| `WITHDRAW_SUCCESS` | 提现成功 | 可提现余额不变（结算冻结资金） |
 | `WITHDRAW_REFUND` | 提现失败退回 | 解冻/退回 |
 | `MANUAL_ADJUST` | 后台人工调整 | 入账或扣减 |
 
@@ -265,6 +265,8 @@ PENDING → CANCELLED
   "transactionNo": "WT202610290001",
   "type": "ORDER_INCOME",
   "amountFen": 9600,
+  "withdrawableDeltaFen": 9600,
+  "balanceBeforeFen": 27200,
   "balanceAfterFen": 36800,
   "referenceType": "SUBMISSION",
   "referenceId": 8001,
@@ -272,6 +274,15 @@ PENDING → CANCELLED
   "createdAt": "2026-10-29T12:00:00"
 }
 ```
+
+`balanceAfterFen` 始终表示该笔完成后的可提现余额。满足：
+
+```text
+balanceBeforeFen + withdrawableDeltaFen = balanceAfterFen
+```
+
+`WITHDRAW_SUCCESS` 的 `withdrawableDeltaFen` 固定为 `0`，因为创建提现申请时
+`WITHDRAW_FREEZE` 已经减少过可提现余额；提现成功只减少冻结金额，不得再次显示为扣款。
 
 ### 2.7 `PaymentChannelResponse`
 
@@ -667,6 +678,10 @@ GET /api/wallet/transactions?type=ORDER_INCOME&page=1&pageSize=10
 
 返回 `data`：`PageResult<WalletTransactionResponse>`。
 
+流水按时间倒序返回，最新记录在上。每笔同时返回 `withdrawableDeltaFen`、
+`balanceBeforeFen`、`balanceAfterFen`，前端必须用这三项展示余额链，不能自行把
+`WITHDRAW_SUCCESS` 当作第二次可提现扣减。
+
 ### 5.3 充值渠道
 
 ```http
@@ -768,7 +783,8 @@ POST /api/wallet/withdrawals
 - 最低提现 `1000` 分（10 元）；
 - 不能超过 `withdrawableFen`；
 - 创建时从 `withdrawableFen` 移到 `frozenFen`，写 `WITHDRAW_FREEZE` 流水；
-- 后台处理成功后扣减 `frozenFen`，写 `WITHDRAW_SUCCESS`；
+- 后台处理成功后扣减 `frozenFen`，写 `WITHDRAW_SUCCESS`；该流水对
+  `withdrawableFen` 的变动为 `0`；
 - 失败时退回 `withdrawableFen`，写 `WITHDRAW_REFUND`；
 - `accountNo` 只存脱敏值或加密快照，响应不得返回完整账号。
 

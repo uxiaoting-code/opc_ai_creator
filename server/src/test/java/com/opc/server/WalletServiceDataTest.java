@@ -11,6 +11,8 @@ import com.opc.server.entity.User;
 import com.opc.server.entity.WalletAccount;
 import com.opc.server.entity.enums.PaymentChannelDirection;
 import com.opc.server.entity.enums.RechargeOrderStatus;
+import com.opc.server.entity.enums.WalletTransactionType;
+import com.opc.server.dto.WalletTransactionResponse;
 import com.opc.server.entity.enums.WithdrawStatus;
 import com.opc.server.repository.CreditTransactionRepository;
 import com.opc.server.repository.PaymentChannelRepository;
@@ -24,6 +26,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.data.domain.Sort;
 import org.springframework.transaction.annotation.Transactional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -191,5 +194,54 @@ class WalletServiceDataTest {
         WalletAccount account = walletAccountRepository.findByUserId(user.getId()).orElseThrow();
         assertThat(account.getWithdrawableFen()).isEqualTo(6800);
         assertThat(walletTransactionRepository.count()).isEqualTo(1);
+    }
+
+    @Test
+    void transactionBalancesFollowWithdrawableLedgerSemantics() {
+        walletService.creditOrderIncome(user.getId(), 100L, 10000L, "首笔订单收入");
+
+        var successful = walletService.createWithdrawal(user.getId(),
+                new WithdrawCreateRequest(3000L, "ALIPAY", "张三", "13800001234"));
+        walletService.updateWithdrawStatus(successful.id(),
+                new WithdrawStatusRequest(WithdrawStatus.PROCESSING, null, null));
+        walletService.updateWithdrawStatus(successful.id(),
+                new WithdrawStatusRequest(WithdrawStatus.SUCCESS, null, "PAYOUT-LEDGER-1"));
+
+        walletService.creditOrderIncome(user.getId(), 101L, 5000L, "第二笔订单收入");
+
+        var refunded = walletService.createWithdrawal(user.getId(),
+                new WithdrawCreateRequest(2000L, "ALIPAY", "张三", "13800001234"));
+        walletService.updateWithdrawStatus(refunded.id(),
+                new WithdrawStatusRequest(WithdrawStatus.FAILED, "渠道失败", null));
+
+        walletTransactionRepository.flush();
+        var rows = walletTransactionRepository
+                .findAll(Sort.by(Sort.Direction.ASC, "id"))
+                .stream()
+                .map(WalletTransactionResponse::from)
+                .toList();
+
+        assertThat(rows).hasSize(6);
+        assertThat(rows).extracting(WalletTransactionResponse::type)
+                .containsExactly(
+                        WalletTransactionType.ORDER_INCOME,
+                        WalletTransactionType.WITHDRAW_FREEZE,
+                        WalletTransactionType.WITHDRAW_SUCCESS,
+                        WalletTransactionType.ORDER_INCOME,
+                        WalletTransactionType.WITHDRAW_FREEZE,
+                        WalletTransactionType.WITHDRAW_REFUND);
+        assertThat(rows.get(1).withdrawableDeltaFen()).isEqualTo(-3000L);
+        assertThat(rows.get(2).withdrawableDeltaFen()).isZero();
+        assertThat(rows.get(2).balanceBeforeFen()).isEqualTo(7000L);
+        assertThat(rows.get(2).balanceAfterFen()).isEqualTo(7000L);
+        assertThat(rows).allSatisfy(row -> assertThat(
+                row.balanceBeforeFen() + row.withdrawableDeltaFen())
+                .isEqualTo(row.balanceAfterFen()));
+
+        WalletAccount account = walletAccountRepository.findByUserId(user.getId()).orElseThrow();
+        assertThat(account.getWithdrawableFen()).isEqualTo(12000L);
+        assertThat(account.getFrozenFen()).isZero();
+        assertThat(account.getTotalIncomeFen()).isEqualTo(15000L);
+        assertThat(account.getTotalWithdrawnFen()).isEqualTo(3000L);
     }
 }
