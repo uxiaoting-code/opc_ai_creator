@@ -61,7 +61,7 @@ input:focus,textarea:focus,select:focus{border-color:var(--teal);}
 .lg-tip{text-align:center;font-size:11.5px;color:var(--muted);margin-top:18px;}
 
 /* ============ 主框架 ============ */
-.admin-app{display:grid;grid-template-columns:236px 1fr;height:100vh;}
+.admin-app{display:grid;grid-template-columns:236px minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:100vh;min-height:0;}
 .adm-side{display:flex;flex-direction:column;background:var(--panel);border-right:1px solid var(--border);overflow:hidden;}
 .adm-brand{display:flex;align-items:center;gap:11px;padding:20px 18px;border-bottom:1px solid var(--border);}
 .adm-logo{flex-shrink:0;width:38px;height:38px;display:flex;align-items:center;justify-content:center;font-size:19px;color:#04211c;
@@ -79,7 +79,7 @@ input:focus,textarea:focus,select:focus{border-color:var(--teal);}
 .dot-ok{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green);animation:pulse 2s infinite;}
 @keyframes pulse{0%,100%{opacity:1;}50%{opacity:.4;}}
 
-.adm-main{display:flex;flex-direction:column;overflow:hidden;background:var(--bg);}
+.adm-main{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--bg);}
 .adm-top{flex-shrink:0;height:60px;display:flex;align-items:center;justify-content:space-between;padding:0 24px;
   background:var(--panel);border-bottom:1px solid var(--border);}
 .adm-top strong{font-size:16px;font-weight:800;letter-spacing:.4px;}
@@ -91,7 +91,7 @@ input:focus,textarea:focus,select:focus{border-color:var(--teal);}
 .adm-exit:hover{color:var(--red);border-color:rgba(244,63,94,.4);}
 
 /* 页面容器 */
-.adm-main .page{flex:1;overflow-y:auto;padding:22px 24px;display:flex;flex-direction:column;gap:18px;}
+.adm-main .page{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:22px 24px;display:flex;flex-direction:column;gap:18px;}
 .page.hidden{display:none;}
 
 /* ============ 统计卡 ============ */
@@ -153,6 +153,7 @@ input:focus,textarea:focus,select:focus{border-color:var(--teal);}
 .alert-row.ok i{color:var(--green);}
 
 /* ============ 表格 ============ */
+.table-scroll{width:100%;max-width:100%;overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;scrollbar-gutter:stable;}
 .tbl{width:100%;border-collapse:collapse;font-size:13px;}
 .tbl thead th{padding:12px 14px;text-align:left;font-size:11.5px;font-weight:600;color:var(--muted);
   background:var(--panel-2);border-bottom:1px solid var(--border);white-space:nowrap;text-transform:uppercase;letter-spacing:.4px;}
@@ -250,7 +251,7 @@ input:focus,textarea:focus,select:focus{border-color:var(--teal);}
 
 /* ============ 弹窗 ============ */
 .mask{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;background:rgba(5,8,11,.72);backdrop-filter:blur(3px);}
-.dlg{width:440px;max-width:calc(100vw - 40px);max-height:calc(100vh - 60px);overflow-y:auto;background:var(--panel);border:1px solid var(--border-2);border-radius:var(--r-lg);box-shadow:var(--shadow);animation:dlgIn .2s ease;}
+.dlg{width:440px;max-width:calc(100vw - 40px);max-height:calc(100vh - 60px);min-height:0;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border:1px solid var(--border-2);border-radius:var(--r-lg);box-shadow:var(--shadow);animation:dlgIn .2s ease;}
 @keyframes dlgIn{from{opacity:0;transform:translateY(14px) scale(.98);}to{opacity:1;transform:none;}}
 .dlg-head{display:flex;align-items:center;justify-content:space-between;padding:18px 22px;border-bottom:1px solid var(--border);}
 .dlg-head strong{font-size:15.5px;font-weight:700;}

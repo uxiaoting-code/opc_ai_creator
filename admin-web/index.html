@@ -85,6 +85,7 @@
       <div class="dash-grid">
         <div class="panel">
           <div class="panel-head"><strong>最近订单</strong><button class="ph-link" data-goto="bills">查看全部</button></div>
+          <div class="table-scroll">
           <table class="tbl mini">
             <thead><tr><th>订单号</th><th>用户</th><th>类型</th><th>金额</th><th>时间</th></tr></thead>
             <tbody>
@@ -95,6 +96,7 @@
               <tr><td>C20260914087</td><td>短视频工厂</td><td><span class="bdg gold">消耗</span></td><td>-¥ 86.4</td><td>11:40</td></tr>
             </tbody>
           </table>
+          </div>
         </div>
         <div class="panel">
           <div class="panel-head"><strong>系统告警</strong><span class="ph-hint">近 24 小时</span></div>
@@ -118,10 +120,12 @@
         <button class="btn ghost" id="btn-user-export"> 导出</button>
       </div>
       <div class="panel flat">
+        <div class="table-scroll">
         <table class="tbl" id="user-table">
           <thead><tr><th>UID</th><th>用户</th><th>邮箱</th><th>算力余额</th><th>状态</th><th>注册日期</th><th>最近活跃</th><th>操作</th></tr></thead>
           <tbody><tr><td colspan="8" class="empty-cell">正在加载用户…</td></tr></tbody>
         </table>
+        </div>
         <div class="pager"><span>共 12,846 条</span><div class="pg-btns"><button>«</button><button class="on">1</button><button>2</button><button>3</button><button>…</button><button>1285</button><button>»</button></div></div>
       </div>
     </section>
@@ -137,6 +141,7 @@
         <button class="btn ghost">📤 导出对账单</button>
       </div>
       <div class="panel flat">
+        <div class="table-scroll">
         <table class="tbl" id="bill-table">
           <thead><tr><th>订单号</th><th>用户</th><th>类型</th><th>金额</th><th>算力变动</th><th>支付渠道</th><th>状态</th><th>时间</th></tr></thead>
           <tbody>
@@ -150,6 +155,7 @@
             <tr data-type="消耗"><td>C20260914085</td><td>未知仙女座</td><td><span class="bdg gold">消耗</span></td><td>-¥ 0.19</td><td class="neg">-0.19</td><td>算力余额</td><td><span class="bdg teal">成功</span></td><td>2026-09-14 10:44</td></tr>
           </tbody>
         </table>
+        </div>
         <div class="pager"><span>今日 12,842 笔 · 合计 +¥48,210 / -¥39,606</span><div class="pg-btns"><button>«</button><button class="on">1</button><button>2</button><button>3</button><button>»</button></div></div>
       </div>
     </section>
@@ -164,10 +170,12 @@
         <button class="btn teal" id="btn-model-add">＋ 接入新模型</button>
       </div>
       <div class="panel flat">
+        <div class="table-scroll">
         <table class="tbl" id="model-table">
           <thead><tr><th>模型</th><th>类型</th><th>渠道</th><th>输入价</th><th>输出价</th><th>今日调用</th><th>成功率</th><th>上架</th><th>操作</th></tr></thead>
           <tbody><tr><td colspan="9" class="empty-cell">正在加载模型配置…</td></tr></tbody>
         </table>
+        </div>
         <div class="pager"><span id="model-count">共 0 条</span><div class="pg-btns" id="model-pager"></div></div>
       </div>
     </section>
@@ -188,10 +196,12 @@
           <input class="hidden" id="agent-import-file" type="file" accept=".json,application/json" />
         </div>
         <div class="panel flat">
+          <div class="table-scroll">
           <table class="tbl" id="agent-table">
             <thead><tr><th>智能体</th><th>分类</th><th>编排模型数</th><th>已启用节点</th><th>今日调用</th><th>平均耗时</th><th>成功率</th><th>状态</th><th>操作</th></tr></thead>
             <tbody><tr><td colspan="9" class="empty-cell">正在加载智能体…</td></tr></tbody>
           </table>
+          </div>
           <div class="pager"><span id="agent-count">正在加载…</span><div class="pg-btns" id="agent-pager"></div></div>
         </div>
       </div>
@@ -281,6 +291,7 @@
       <div class="dash-grid">
         <div class="panel">
           <div class="panel-head"><strong>分模型算力消耗</strong><span class="ph-hint">今日</span></div>
+          <div class="table-scroll">
           <table class="tbl mini">
             <thead><tr><th>模型</th><th>调用次数</th><th>输入 token</th><th>输出 token</th><th>消耗算力</th><th style="width:120px">占比</th></tr></thead>
             <tbody>
@@ -291,6 +302,7 @@
               <tr><td>其他</td><td>12,408</td><td>4.1 亿</td><td>3.6 亿</td><td><b class="num teal">64 万</b></td><td><span class="share-bar"><i style="width:7%"></i></span></td></tr>
             </tbody>
           </table>
+          </div>
         </div>
         <div class="panel">
           <div class="panel-head"><strong>用户消耗 TOP 8</strong><span class="ph-hint">今日</span></div>
@@ -346,6 +358,7 @@
         <button class="btn teal">▶ 跑一次全链路</button>
       </div>
       <div class="panel flat">
+        <div class="table-scroll">
         <table class="tbl">
           <thead><tr><th>会话</th><th>智能体</th><th>状态</th><th>耗时</th><th>算力</th><th>时间</th></tr></thead>
           <tbody>
@@ -353,6 +366,7 @@
             <tr><td>s-20261019-002</td><td>短视频脚本生成器</td><td><span class="bdg gold">运行中</span></td><td>1.8s</td><td>2.1</td><td>10:31</td></tr>
           </tbody>
         </table>
+        </div>
         <div class="pager"><span>调试消耗不扣费 · 接口接入后显示真实轨迹</span></div>
       </div>
     </section>
@@ -365,6 +379,7 @@
         <button class="btn teal">＋ 注册 MCP Server</button>
       </div>
       <div class="panel flat">
+        <div class="table-scroll">
         <table class="tbl">
           <thead><tr><th>Server</th><th>Transport</th><th>工具数</th><th>状态</th><th>最近发现</th></tr></thead>
           <tbody>
@@ -372,6 +387,7 @@
             <tr><td><strong>data-query-mcp</strong><em>远程 MCP</em></td><td>HTTP</td><td>2</td><td><span class="bdg gold">待发现</span></td><td>—</td></tr>
           </tbody>
         </table>
+        </div>
         <div class="pager"><span>页面骨架已就绪 · 接口接入后支持发现/启用/试调用</span></div>
       </div>
     </section>
@@ -384,6 +400,7 @@
         <button class="btn teal">＋ 新建知识库</button>
       </div>
       <div class="panel flat">
+        <div class="table-scroll">
         <table class="tbl">
           <thead><tr><th>知识库</th><th>文档数</th><th>分段数</th><th>绑定智能体</th><th>更新时间</th></tr></thead>
           <tbody>
@@ -391,6 +408,7 @@
             <tr><td><strong>电商选品资料</strong><em>营销 / 选品</em></td><td>8</td><td>214</td><td>1</td><td>昨天 18:20</td></tr>
           </tbody>
         </table>
+        </div>
         <div class="pager"><span>页面骨架已就绪 · 接口接入后支持文件录入与检索测试</span></div>
       </div>
     </section>
@@ -459,6 +477,7 @@
         <button class="btn teal">＋ 新建接口</button>
       </div>
       <div class="panel flat">
+        <div class="table-scroll">
         <table class="tbl">
           <thead><tr><th>接口</th><th>方法</th><th>路径</th><th>绑定智能体</th><th>鉴权</th><th>状态</th></tr></thead>
           <tbody>
@@ -466,6 +485,7 @@
             <tr><td><strong>海报生成</strong><em>poster-batch</em></td><td>POST</td><td>/open/v1/poster</td><td>海报批量生成 Agent</td><td>API Key</td><td><span class="bdg gold">草稿</span></td></tr>
           </tbody>
         </table>
+        </div>
         <div class="pager"><span>页面骨架已就绪 · 接口接入后支持限流与 OpenAPI 导出</span></div>
       </div>
     </section>
@@ -489,10 +509,12 @@
         <button class="btn ghost" id="submission-refresh" type="button">刷新</button>
       </div>
       <div class="panel flat">
+        <div class="table-scroll">
         <table class="tbl" id="submission-table">
           <thead><tr><th>提交号</th><th>作品</th><th>订单</th><th>类型</th><th>提交时间</th><th>状态</th><th>操作</th></tr></thead>
           <tbody><tr><td colspan="7" class="empty-cell">正在加载作品…</td></tr></tbody>
         </table>
+        </div>
         <div class="pager"><span id="submission-count">共 0 条</span><div class="pg-btns" id="submission-pager"></div></div>
       </div>
     </section>
@@ -574,6 +596,7 @@
         <div><label class="f-label">类型 *</label><select class="f-input" id="md-type"><option value="CHAT">聊天</option><option value="IMAGE">图片</option><option value="VIDEO">视频</option><option value="AUDIO">音频</option></select></div>
           <div><label class="f-label">Provider 实现 *</label><select class="f-input" id="md-impl"><option value="mock">mock（演示）</option><option value="http">http（配置驱动）</option><option value="stable-diffusion">stable-diffusion</option><option value="volcengine-video">volcengine-video（火山视频）</option><option value="volcengine-tts">volcengine-tts（火山 TTS）</option><option value="aliyun-kling-video">aliyun-kling-video（阿里云可灵视频）</option><option value="aliyun-cosyvoice">aliyun-cosyvoice（阿里云 CosyVoice）</option></select></div>
       </div>
+      <div class="provider-pane-hint">mock、http、stable-diffusion 使用本页模板或地址；火山引擎和阿里云真实 Provider 读取后端环境变量，后台表单中的 baseUrl/API Key 不会传给这些实现。</div>
       <div class="dlg-2col">
         <div><label class="f-label">渠道标识</label><input class="f-input" id="md-ch" type="text" maxlength="50" placeholder="留空自动生成" /></div>
         <div><label class="f-label">上游模型名</label><input class="f-input" id="md-model-name" type="text" maxlength="100" placeholder="如：tt-image-2.5" /></div>

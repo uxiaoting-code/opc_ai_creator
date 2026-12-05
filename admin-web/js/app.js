@@ -65,7 +65,12 @@
     }
 
     const main = $('.adm-main .page:not(.hidden)');
-    if (main) main.scrollTop = 0;
+    if (main) {
+      main.scrollTop = 0;
+      main.querySelectorAll('.table-scroll').forEach((scroller) => {
+        scroller.scrollLeft = 0;
+      });
+    }
   }
 
   function openModal(id) {
