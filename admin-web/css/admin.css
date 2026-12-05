@@ -92,6 +92,8 @@ input:focus,textarea:focus,select:focus{border-color:var(--teal);}
 
 /* 页面容器 */
 .adm-main .page{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:22px 24px;display:flex;flex-direction:column;gap:18px;}
+/* 页面内容按真实高度撑开，避免 flex 压缩后被子面板的 overflow:hidden 裁掉。 */
+.adm-main .page > *{flex-shrink:0;}
 .page.hidden{display:none;}
 
 /* ============ 统计卡 ============ */
