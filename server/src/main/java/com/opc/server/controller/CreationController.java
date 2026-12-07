@@ -79,7 +79,9 @@ public class CreationController {
                 request.refImageUrl(),
                 request.orderId(),
                 request.providerConfigId(),
-                Map.of());
+                request.durationSeconds() == null
+                        ? Map.of()
+                        : Map.of("durationSeconds", request.durationSeconds()));
 
         return Result.success(TaskResponse.from(task), "任务已提交，正在排队");
     }

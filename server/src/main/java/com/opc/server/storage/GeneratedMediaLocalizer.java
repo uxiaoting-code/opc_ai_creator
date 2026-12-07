@@ -6,10 +6,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
+import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -33,7 +32,6 @@ public class GeneratedMediaLocalizer {
             Pattern.compile("\\.([a-zA-Z0-9]{2,5})$");
 
     private final FileStorageService storage;
-    private volatile HttpClient httpClient;
 
     public GeneratedMediaLocalizer(FileStorageService storage) {
         this.storage = storage;
@@ -74,19 +72,23 @@ public class GeneratedMediaLocalizer {
             return url;
         }
 
+        HttpURLConnection connection = null;
         try {
-            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-                    .timeout(Duration.ofSeconds(90))
-                    .header("User-Agent", "opc-server")
-                    .GET()
-                    .build();
-            HttpResponse<byte[]> response = httpClient().send(
-                    request, HttpResponse.BodyHandlers.ofByteArray());
+            connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
+            connection.setRequestMethod("GET");
+            connection.setConnectTimeout((int) Duration.ofSeconds(20).toMillis());
+            connection.setReadTimeout((int) Duration.ofSeconds(90).toMillis());
+            connection.setInstanceFollowRedirects(true);
+            connection.setRequestProperty("User-Agent", "opc-server");
 
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new IllegalStateException("HTTP " + response.statusCode());
+            int status = connection.getResponseCode();
+            if (status < 200 || status >= 300) {
+                throw new IllegalStateException("HTTP " + status);
             }
-            byte[] body = response.body();
+            byte[] body;
+            try (InputStream input = connection.getInputStream()) {
+                body = input.readAllBytes();
+            }
             if (body == null || body.length == 0) {
                 throw new IllegalStateException("响应内容为空");
             }
@@ -94,9 +96,8 @@ public class GeneratedMediaLocalizer {
                 throw new IllegalStateException("媒体文件超过 100MB");
             }
 
-            String contentType = response.headers()
-                    .firstValue("content-type")
-                    .orElse("");
+            String contentType = connection.getContentType();
+            if (contentType == null) contentType = "";
             String extension = extensionFromContentType(contentType);
             if (extension == null) {
                 extension = extensionFromUrl(url);
@@ -115,13 +116,6 @@ public class GeneratedMediaLocalizer {
             log.info("已转存第三方生成结果 {} -> {}，{} bytes",
                     url, storedUrl, body.length);
             return storedUrl;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            if (thumbnail) {
-                log.warn("缩略图转存被中断，忽略缩略图: {}", url);
-                return null;
-            }
-            throw new IllegalStateException("结果文件转存被中断", e);
         } catch (Exception e) {
             if (thumbnail) {
                 log.warn("缩略图转存失败，忽略缩略图: {}，原因：{}", url, e.getMessage());
@@ -129,24 +123,11 @@ public class GeneratedMediaLocalizer {
             }
             log.error("生成结果转存失败: {}", url, e);
             throw new IllegalStateException("生成成功，但结果文件转存失败：" + e.getMessage(), e);
-        }
-    }
-
-    private HttpClient httpClient() {
-        HttpClient client = httpClient;
-        if (client == null) {
-            synchronized (this) {
-                client = httpClient;
-                if (client == null) {
-                    client = HttpClient.newBuilder()
-                            .connectTimeout(Duration.ofSeconds(15))
-                            .followRedirects(HttpClient.Redirect.NORMAL)
-                            .build();
-                    httpClient = client;
-                }
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
             }
         }
-        return client;
     }
 
     private String extensionFromContentType(String contentType) {

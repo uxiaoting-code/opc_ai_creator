@@ -204,6 +204,22 @@ opc:
       response-error-code-path: ${OPC_PROVIDER_ALIYUN_TTS_RESPONSE_ERROR_CODE_PATH:code}
       response-error-message-path: ${OPC_PROVIDER_ALIYUN_TTS_RESPONSE_ERROR_MESSAGE_PATH:message}
 
+  # --- LangChain4j AI 编排层 ---
+  # 第一阶段只做聊天/提示词优化，不接管 Harness 图片视频任务。
+  ai:
+    langchain:
+      enabled: true
+      # mock：本地可运行，不调用真实模型；openai-compatible：调用兼容 OpenAI 的 Chat API
+      mode: ${OPC_AI_LANGCHAIN_MODE:mock}
+      base-url: ${OPC_AI_LANGCHAIN_BASE_URL:https://api.openai.com/v1}
+      api-key: ${OPC_AI_LANGCHAIN_API_KEY:}
+      model-name: ${OPC_AI_LANGCHAIN_MODEL_NAME:gpt-4o-mini}
+      temperature: ${OPC_AI_LANGCHAIN_TEMPERATURE:0.3}
+      max-output-tokens: ${OPC_AI_LANGCHAIN_MAX_OUTPUT_TOKENS:1200}
+      timeout-seconds: ${OPC_AI_LANGCHAIN_TIMEOUT_SECONDS:60}
+      memory-window: ${OPC_AI_LANGCHAIN_MEMORY_WINDOW:12}
+      # 真实模型未配置时是否退回 mock。生产环境建议改为 false。
+      mock-fallback-enabled: ${OPC_AI_LANGCHAIN_MOCK_FALLBACK_ENABLED:true}
   # --- 支付回调（课设使用共享密钥模拟渠道验签）---
   payment:
     callback-secret: dev-callback-secret

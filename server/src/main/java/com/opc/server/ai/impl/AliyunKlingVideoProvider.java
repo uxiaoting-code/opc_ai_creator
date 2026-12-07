@@ -6,6 +6,7 @@ import com.opc.server.ai.AiTaskResult;
 import com.opc.server.ai.ProgressListener;
 import com.opc.server.ai.ProviderNames;
 import com.opc.server.config.AliyunKlingVideoProperties;
+import com.opc.server.storage.FileStorageService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -14,12 +15,10 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /** Alibaba Cloud Bailian asynchronous Kling image-to-video provider. */
@@ -34,16 +33,14 @@ public class AliyunKlingVideoProvider implements AiProvider {
 
     private final AliyunKlingVideoProperties properties;
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient;
+    private final FileStorageService storage;
 
     public AliyunKlingVideoProvider(AliyunKlingVideoProperties properties,
-                                    ObjectMapper objectMapper) {
+                                    ObjectMapper objectMapper,
+                                    FileStorageService storage) {
         this.properties = properties;
         this.objectMapper = objectMapper;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(15))
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
+        this.storage = storage;
     }
 
     @Override
@@ -70,24 +67,22 @@ public class AliyunKlingVideoProvider implements AiProvider {
         }
         if (isBlank(request.referenceImageUrl())) {
             return AiTaskResult.fail(
-                    "Image-to-video requires a public reference image URL", elapsed(start));
+                    "Image-to-video requires a reference image", elapsed(start));
         }
 
         try {
             listener.onProgress(5);
             String body = objectMapper.writeValueAsString(buildSubmitBody(request));
-            HttpRequest httpRequest = HttpRequest.newBuilder(
-                            URI.create(baseUrl() + properties.getCreatePath()))
-                    .timeout(Duration.ofSeconds(properties.getTimeoutSeconds()))
-                    .header("Authorization", "Bearer " + properties.getApiKey())
-                    .header("Content-Type", "application/json")
-                    .header("X-DashScope-Async", "enable")
-                    .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
-                    .build();
-
             listener.onProgress(15);
-            HttpResponse<String> response = httpClient.send(
-                    httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            LegacyHttpTransport.Response response = LegacyHttpTransport.send(
+                    "POST",
+                    URI.create(baseUrl() + properties.getCreatePath()),
+                    body,
+                    Map.of(
+                            "Authorization", "Bearer " + properties.getApiKey(),
+                            "Content-Type", "application/json",
+                            "X-DashScope-Async", "enable"),
+                    Duration.ofSeconds(properties.getTimeoutSeconds()));
             JsonNode root = parse(response.body());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 return AiTaskResult.fail(errorMessage(root, response.statusCode()), elapsed(start));
@@ -102,9 +97,6 @@ public class AliyunKlingVideoProvider implements AiProvider {
             log.info("Aliyun Kling video submitted taskNo={} providerTaskId={}",
                     request.taskNo(), taskId);
             return AiTaskResult.async(taskId, 10, response.body(), elapsed(start));
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return AiTaskResult.fail("Aliyun Kling request interrupted", elapsed(start));
         } catch (Exception e) {
             log.warn("Aliyun Kling submit failed taskNo={}: {}", request.taskNo(), e.getMessage());
             return AiTaskResult.fail("Aliyun Kling call failed: " + e.getMessage(), elapsed(start));
@@ -119,13 +111,12 @@ public class AliyunKlingVideoProvider implements AiProvider {
         }
         try {
             String path = properties.getQueryPath().replace("{{providerTaskId}}", providerTaskId);
-            HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl() + path))
-                    .timeout(Duration.ofSeconds(properties.getTimeoutSeconds()))
-                    .header("Authorization", "Bearer " + properties.getApiKey())
-                    .GET()
-                    .build();
-            HttpResponse<String> response = httpClient.send(
-                    request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            LegacyHttpTransport.Response response = LegacyHttpTransport.send(
+                    "GET",
+                    URI.create(baseUrl() + path),
+                    null,
+                    Map.of("Authorization", "Bearer " + properties.getApiKey()),
+                    Duration.ofSeconds(properties.getTimeoutSeconds()));
             JsonNode root = parse(response.body());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 return AiTaskResult.fail(errorMessage(root, response.statusCode()), elapsed(start));
@@ -151,9 +142,6 @@ public class AliyunKlingVideoProvider implements AiProvider {
             }
             return AiTaskResult.fail(
                     "Aliyun Kling returned unsupported task status: " + status, elapsed(start));
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return AiTaskResult.fail("Aliyun Kling query interrupted", elapsed(start));
         } catch (Exception e) {
             log.warn("Aliyun Kling query failed providerTaskId={}: {}",
                     providerTaskId, e.getMessage());
@@ -161,7 +149,7 @@ public class AliyunKlingVideoProvider implements AiProvider {
         }
     }
 
-    private Map<String, Object> buildSubmitBody(AiTaskRequest request) {
+    Map<String, Object> buildSubmitBody(AiTaskRequest request) {
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("prompt", safe(request.prompt()));
         if (!isBlank(request.negativePrompt())) {
@@ -169,7 +157,7 @@ public class AliyunKlingVideoProvider implements AiProvider {
         }
         input.put("media", java.util.List.of(Map.of(
                 "type", "first_frame",
-                "url", request.referenceImageUrl())));
+                "url", referenceImageValue(request.referenceImageUrl()))));
 
         Map<String, Object> parameters = new LinkedHashMap<>();
         parameters.put("mode", normalizeMode(
@@ -188,6 +176,72 @@ public class AliyunKlingVideoProvider implements AiProvider {
         body.put("input", input);
         body.put("parameters", parameters);
         return body;
+    }
+
+    private String referenceImageValue(String referenceImageUrl) {
+        String value = safe(referenceImageUrl).trim();
+        if (value.startsWith("data:image/")) {
+            return value;
+        }
+        if (value.startsWith("http://") || value.startsWith("https://")) {
+            return value;
+        }
+
+        String filename = localFilename(value);
+        if (filename == null) {
+            throw new IllegalArgumentException(
+                    "Unsupported reference image format: " + value);
+        }
+        long size = storage.sizeOf(filename);
+        if (size <= 0) {
+            throw new IllegalArgumentException("Reference image file does not exist");
+        }
+        if (size > 10 * 1024 * 1024) {
+            throw new IllegalArgumentException("Reference image exceeds 10MB");
+        }
+        byte[] bytes = storage.read(filename);
+        String mime = imageMime(filename);
+        return "data:" + mime + ";base64,"
+                + Base64.getEncoder().encodeToString(bytes);
+    }
+
+    private String localFilename(String value) {
+        String path = value;
+        if (path.startsWith("http://")) {
+            try {
+                URI uri = URI.create(path);
+                String host = uri.getHost();
+                if (host == null || !isLocalHost(host)) return null;
+                path = uri.getPath();
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+        int query = path.indexOf('?');
+        if (query >= 0) path = path.substring(0, query);
+        if (path.startsWith("/upload/")) {
+            return path.substring("/upload/".length());
+        }
+        return null;
+    }
+
+    private boolean isLocalHost(String host) {
+        String value = host.toLowerCase(Locale.ROOT);
+        return "localhost".equals(value)
+                || "127.0.0.1".equals(value)
+                || "::1".equals(value)
+                || value.startsWith("192.168.")
+                || value.startsWith("10.")
+                || value.matches("172\\.(1[6-9]|2\\d|3[01])\\..*");
+    }
+
+    private String imageMime(String filename) {
+        String lower = filename.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".gif")) return "image/gif";
+        if (lower.endsWith(".bmp")) return "image/bmp";
+        return "image/png";
     }
 
     private int duration(AiTaskRequest request) {

@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS `t_skill` (
   `id`              BIGINT       NOT NULL AUTO_INCREMENT COMMENT '线路ID',
   `code`            VARCHAR(50)  NOT NULL                COMMENT '线路编码，如 anime_v1',
   `name`            VARCHAR(50)  NOT NULL                COMMENT '线路名称，如 二次元插画',
-  `type`            VARCHAR(20)  NOT NULL                COMMENT '适用类型：TEXT_TO_IMAGE / IMAGE_TO_VIDEO',
+  `type`            VARCHAR(20)  NOT NULL                COMMENT '适用类型：TEXT_TO_IMAGE / IMAGE_TO_VIDEO / TEXT_TO_AUDIO',
   `cover_url`       VARCHAR(255)          DEFAULT NULL   COMMENT '封面示例图',
   `description`     VARCHAR(500)          DEFAULT NULL   COMMENT '线路说明',
   `scene`           VARCHAR(100)          DEFAULT NULL   COMMENT '适用场景，如 头像/海报/短视频',
@@ -868,3 +868,114 @@ CREATE TABLE IF NOT EXISTS `t_payment_channel` (
   UNIQUE KEY `uk_channel_code` (`code`),
   KEY `idx_channel_enabled_sort` (`enabled`, `sort_order`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='充值提现渠道配置';
+
+-- =============================================================================
+--  25. LangChain4j AI 会话与消息（2026-12-06）
+--     第一阶段只支持会话记忆和提示词优化，不接管 Harness 生成任务。
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS `t_ai_chat_session` (
+  `id`                 BIGINT       NOT NULL AUTO_INCREMENT,
+  `session_no`         VARCHAR(64)  NOT NULL COMMENT '对外会话编号',
+  `user_id`            BIGINT       NOT NULL,
+  `title`              VARCHAR(200) DEFAULT NULL,
+  `provider_config_id` BIGINT       DEFAULT NULL,
+  `last_message_at`    DATETIME     DEFAULT NULL,
+  `deleted`            TINYINT(1)   NOT NULL DEFAULT 0,
+  `created_at`         DATETIME     NOT NULL,
+  `updated_at`         DATETIME     NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_ai_chat_session_no` (`session_no`),
+  KEY `idx_ai_chat_session_user` (`user_id`, `deleted`, `last_message_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI 会话';
+
+CREATE TABLE IF NOT EXISTS `t_ai_chat_message` (
+  `id`            BIGINT       NOT NULL AUTO_INCREMENT,
+  `session_id`    BIGINT       NOT NULL,
+  `user_id`       BIGINT       NOT NULL,
+  `role`          VARCHAR(20)  NOT NULL COMMENT 'SYSTEM/USER/ASSISTANT',
+  `content`       TEXT         NOT NULL,
+  `provider`      VARCHAR(100) DEFAULT NULL,
+  `model_name`    VARCHAR(100) DEFAULT NULL,
+  `mock`          TINYINT(1)   NOT NULL DEFAULT 0,
+  `input_tokens`  INT          DEFAULT NULL,
+  `output_tokens` INT          DEFAULT NULL,
+  `deleted`       TINYINT(1)   NOT NULL DEFAULT 0,
+  `created_at`    DATETIME     NOT NULL,
+  `updated_at`    DATETIME     NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_ai_chat_message_session` (`session_id`, `user_id`, `deleted`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI 会话消息';
+-- =============================================================================
+--  26. AI 工具调用审计（LangChain4j 固定业务工具）
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS `t_ai_tool_call` (
+  `id`          BIGINT       NOT NULL AUTO_INCREMENT,
+  `session_id`  BIGINT       NOT NULL,
+  `user_id`     BIGINT       NOT NULL,
+  `tool_name`   VARCHAR(100) NOT NULL,
+  `input_json`  VARCHAR(4000) DEFAULT NULL,
+  `output_json` VARCHAR(4000) DEFAULT NULL,
+  `success`     TINYINT(1)   NOT NULL DEFAULT 0,
+  `elapsed_ms`  BIGINT       DEFAULT NULL,
+  `error_msg`   VARCHAR(1000) DEFAULT NULL,
+  `created_at`  DATETIME     NOT NULL,
+  `updated_at`  DATETIME     NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_ai_tool_call_session` (`session_id`, `user_id`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI 工具调用审计';
+-- =============================================================================
+--  27. AI 依赖式多步骤创作工作流
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS `t_ai_creation_workflow` (
+  `id`                       BIGINT       NOT NULL AUTO_INCREMENT,
+  `workflow_no`              VARCHAR(64)  NOT NULL,
+  `user_id`                  BIGINT       NOT NULL,
+  `session_id`               BIGINT       DEFAULT NULL,
+  `order_id`                 BIGINT       DEFAULT NULL,
+  `status`                   VARCHAR(30)  NOT NULL,
+  `title`                    VARCHAR(200) DEFAULT NULL,
+  `input_message`            VARCHAR(2000) NOT NULL,
+  `plan_json`                TEXT         NOT NULL,
+  `image_provider_config_id` BIGINT       DEFAULT NULL,
+  `image_skill_id`           BIGINT       DEFAULT NULL,
+  `video_provider_config_id` BIGINT       DEFAULT NULL,
+  ideo_skill_id           BIGINT       DEFAULT NULL,
+  udio_provider_config_id BIGINT       DEFAULT NULL,
+  udio_skill_id           BIGINT       DEFAULT NULL,
+  `image_task_id`            BIGINT       DEFAULT NULL,
+  `image_result_url`         VARCHAR(2048) DEFAULT NULL,
+  wallet_snapshot_json     VARCHAR(4000) DEFAULT NULL,
+  udio_task_id            BIGINT       DEFAULT NULL,
+  udio_result_url         VARCHAR(2048) DEFAULT NULL,
+  `video_task_id`            BIGINT       DEFAULT NULL,
+  `video_result_url`         VARCHAR(2048) DEFAULT NULL,
+  `estimated_credits`        INT          NOT NULL DEFAULT 0,
+  `error_msg`                VARCHAR(1000) DEFAULT NULL,
+  `deleted`                  TINYINT(1)   NOT NULL DEFAULT 0,
+  `created_at`               DATETIME     NOT NULL,
+  `updated_at`               DATETIME     NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_ai_workflow_no` (`workflow_no`),
+  KEY `idx_ai_workflow_user` (`user_id`, `deleted`, `created_at`),
+  KEY `idx_ai_workflow_status` (`status`, `deleted`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI 依赖式多步骤创作工作流';
+
+CREATE TABLE IF NOT EXISTS `t_ai_creation_workflow_step` (
+  `id`              BIGINT       NOT NULL AUTO_INCREMENT,
+  `workflow_id`     BIGINT       NOT NULL,
+  step_key        VARCHAR(50)  NOT NULL,
+  depends_on_json VARCHAR(1000) DEFAULT NULL,
+  step_no         INT          NOT NULL,
+  `step_type`       VARCHAR(30)  NOT NULL,
+  `status`          VARCHAR(20)  NOT NULL,
+  `input_json`      TEXT         DEFAULT NULL,
+  `output_json`     TEXT         DEFAULT NULL,
+  `related_task_id` BIGINT       DEFAULT NULL,
+  `error_msg`       VARCHAR(1000) DEFAULT NULL,
+  `started_at`      DATETIME     DEFAULT NULL,
+  `finished_at`     DATETIME     DEFAULT NULL,
+  `created_at`      DATETIME     NOT NULL,
+  `updated_at`      DATETIME     NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_ai_workflow_step` (`workflow_id`, `step_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI 工作流步骤';

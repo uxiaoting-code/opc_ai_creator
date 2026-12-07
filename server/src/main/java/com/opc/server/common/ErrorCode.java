@@ -144,6 +144,12 @@ public enum ErrorCode {
     GATEWAY_ENDPOINT_EXISTS(6782, "相同方法和路径的接口已存在"),
     GATEWAY_EXPORT_FAILED(6783, "OpenAPI 导出失败"),
 
+    // --- AI 编排（6800-6899）---
+    AI_FEATURE_DISABLED(6801, "AI 助手暂未启用"),
+    AI_CHAT_SESSION_NOT_FOUND(6802, "AI 会话不存在或无权限"),
+    AI_CHAT_MESSAGE_INVALID(6803, "AI 消息内容不合法"),
+    AI_PROVIDER_UNAVAILABLE(6804, "AI 聊天模型未配置或不可用"),
+    AI_PROVIDER_RESPONSE_INVALID(6805, "AI 模型返回内容无法解析"),
     // --- 管理端通用（9000-9099，公共段）---
     ADMIN_LOGIN_REQUIRED(9001, "请先以管理员身份登录"),
     ADMIN_FORBIDDEN(9002, "该账号不是管理员，无权访问后台"),

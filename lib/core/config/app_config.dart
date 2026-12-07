@@ -212,6 +212,18 @@ class ApiEndpoints {
   static const String textToAudio = '/creation/text-to-audio';
   static const String creationModels = '/creation/models';
 
+  // --- AI 编排 ---
+  static const String aiPromptOptimize = '/ai/prompt/optimize';
+  static const String aiChat = '/ai/chat';
+  static const String aiAssistant = '/ai/assistant';
+  static const String aiOptions = '/ai/options';
+  static const String aiWorkflowPlan = '/ai/workflows/plan';
+  static String aiWorkflow(String workflowNo) => '/ai/workflows/$workflowNo';
+  static String aiWorkflowConfirm(String workflowNo) =>
+      '/ai/workflows/$workflowNo/confirm';
+  static String aiWorkflowCancel(String workflowNo) =>
+      '/ai/workflows/$workflowNo/cancel';
+
   // --- 接单市场 ---
   static const String ordersAvailable = '/orders/available';
   static const String ordersCurrentWork = '/orders/my/current';

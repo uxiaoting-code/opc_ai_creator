@@ -7,6 +7,8 @@ import '../data/models/task_model.dart';
 import 'models/creator_order.dart';
 import 'models/creator_wallet.dart';
 import 'pages/course_center_page.dart';
+import 'pages/ai_assistant_page.dart';
+import 'pages/ai_workflow_page.dart';
 import 'pages/create_home_page.dart';
 import 'pages/creator_works_page.dart';
 import 'pages/creation_pages.dart';
@@ -152,6 +154,14 @@ class CreatorRouter {
             ],
           ),
         ],
+      ),
+      GoRoute(
+        path: '/ai/workflow',
+        builder: (context, state) => const AiWorkflowPage(),
+      ),
+      GoRoute(
+        path: '/ai/assistant',
+        builder: (context, state) => const CreatorAiAssistantPage(),
       ),
       GoRoute(
         path: '/workbench',

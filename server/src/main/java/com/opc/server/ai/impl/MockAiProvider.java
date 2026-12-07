@@ -228,7 +228,8 @@ public class MockAiProvider implements AiProvider {
                     SIMULATED_FAILURE_MESSAGE, System.currentTimeMillis() - start);
         }
 
-        int totalFrames = VIDEO_FPS * VIDEO_SECONDS;
+        int durationSeconds = videoDuration(request);
+        int totalFrames = VIDEO_FPS * durationSeconds;
         Path target = storage.allocateFile("task_" + request.taskNo(), "mp4");
 
         BufferedImage cover = null;
@@ -343,6 +344,19 @@ public class MockAiProvider implements AiProvider {
                 request.taskNo(), elapsed, url);
         return AiTaskResult.ok(url, null, json, elapsed);
     }
+
+    private int videoDuration(AiTaskRequest request) {
+        Object value = request.extraParams() == null ? null : request.extraParams().get("durationSeconds");
+        if (value instanceof Number number) {
+            return Math.max(1, Math.min(10, number.intValue()));
+        }
+        try {
+            return Math.max(1, Math.min(10, Integer.parseInt(String.valueOf(value))));
+        } catch (Exception ignored) {
+            return VIDEO_SECONDS;
+        }
+    }
+
     private String buildVideoResultJson(AiTaskRequest request) {
         return """
                 {"mock":true,"provider":"mock","kind":"video","model":"%s","width":%d,"height":%d,"fps":%d,"durationSec":%d}"""
@@ -351,7 +365,7 @@ public class MockAiProvider implements AiProvider {
                         VIDEO_WIDTH,
                         VIDEO_HEIGHT,
                         VIDEO_FPS,
-                        VIDEO_SECONDS);
+                        videoDuration(request));
     }
 
     private BufferedImage renderVideoFrame(AiTaskRequest request, int frame, int totalFrames) {

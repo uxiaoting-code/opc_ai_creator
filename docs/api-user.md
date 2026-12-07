@@ -1022,6 +1022,185 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 ---
 
+## 6.5 LangChain4j AI 助手接口
+
+> 助手支持聊天、会话记忆、提示词优化、最近内容查询、模型选择和依赖式工作流规划；生成任务仍走原有 Harness。
+> 所有接口需要 Bearer Token，服务端从当前登录用户创建会话，客户端不能传 `userId`。
+
+### 6.5.0 AI 助手配置目录
+
+`GET /api/ai/options`
+
+返回当前用户可用的：
+
+- 已上架 CHAT / IMAGE / VIDEO / AUDIO 模型；
+- 图片、视频、音频创作线路；
+- 最近 8 个作品；
+- 最近接单和接单大厅商单摘要；
+- 当前订单工作上下文。
+
+前端用它渲染模型选择、创作线路选择和“参考最近作品”选择器。
+
+### 6.5.0.1 统一助手入口
+
+`POST /api/ai/assistant`
+
+请求字段与 `/api/ai/workflows/plan` 相同，并支持：
+
+```text
+chatProviderConfigId  对话模型
+imageProviderConfigId 图片模型
+imageSkillId          图片线路
+videoProviderConfigId 视频模型
+videoSkillId          视频线路
+audioProviderConfigId 音频模型
+audioSkillId          音频线路
+referenceWorkId       选中的最近作品
+referenceOrderId      选中的最近商单
+```
+
+响应 `kind`：
+
+- `CHAT`：普通问答或只读业务查询；
+- `PLAN`：已生成创作工作流，`workflow` 字段返回计划；
+- `CLARIFY`：信息不足，例如有多张最近作品但用户尚未选择参考作品。
+
+服务端负责判断聊天还是计划，Flutter 不再依赖固定关键词列表分流。
+
+### 6.5.1 创建或继续 AI 对话
+
+`POST /api/ai/chat`
+
+请求：
+
+```json
+{
+  "sessionNo": "可选；为空时创建新会话",
+  "providerConfigId": 3,
+  "message": "按当前订单要求，帮我想一个清爽风格的商品主图"
+}
+```
+
+响应：
+
+```json
+{
+  "sessionNo": "ais_xxx",
+  "reply": "建议使用……",
+  "provider": "mock-langchain4j",
+  "modelName": "local-mock",
+  "mock": true,
+  "createdAt": "2026-12-06T12:00:00"
+}
+```
+
+约束：
+
+- `message` 最长 4000 字。
+- `providerConfigId` 可选；为空时使用 `opc.ai.langchain` 的全局配置。`orderId` 可选；已接单时会携带当前订单上下文，自由创作时为空。
+- 会话按 `userId + sessionNo` 隔离。
+- 默认只保留最近 `memory-window` 条消息。
+
+### 6.5.2 优化创作提示词
+
+`POST /api/ai/prompt/optimize`
+
+请求：
+
+```json
+{
+  "sessionNo": "可选",
+  "providerConfigId": 3,
+  "mediaType": "IMAGE",
+  "orderId": 1,
+  "prompt": "香水商品主图，清爽一点"
+}
+```
+
+响应：
+
+```json
+{
+  "sessionNo": "ais_xxx",
+  "prompt": "优化后的完整提示词",
+  "negativePrompt": "低清晰度，文字错误",
+  "style": "清爽商业摄影",
+  "width": 1024,
+  "height": 1024,
+  "reason": "适配当前订单的方图与纯白背景要求",
+  "provider": "mock-langchain4j",
+  "modelName": "local-mock",
+  "mock": true
+}
+```
+
+优化结果不会自动创建生成任务；用户确认后仍调用原有 `/api/creation/**`，由 Harness 扣算力和执行任务。
+
+### 6.5.3 查询会话历史
+
+`GET /api/ai/chat/{sessionNo}?limit=20`
+
+响应包含会话和按时间正序排列的消息。只允许查询当前用户自己的会话。
+
+### 6.5.4 第一阶段边界
+
+- 不替代 `HarnessScheduler`、`TaskStateService`、`AiProvider`。
+- 不开放任意 SQL、任意 HTTP、文件写入或管理员工具。
+- 真实模型未配置时可以退回 Mock，但响应必须显式返回 `"mock": true`，不能伪装成真实模型成功。
+- 真实模型模式下，AI 可调用固定只读工具：当前工作上下文、最近作品、最近商单、订单详情、最近任务、钱包摘要、模型目录和创作线路目录。
+- 工具只能读取当前登录用户自己的数据，模型不能传入其他 `userId`。
+- 工具调用会写入 `t_ai_tool_call` 审计表。
+- 如果所选 OpenAI 兼容模型不支持 Function Calling，常见只读查询会走确定性工具兜底；聊天不会直接创建任务。
+- 生成任务仍必须由用户确认计划后，通过原有 Harness 创建；本阶段不向模型开放写操作工具。
+
+---
+## 6.6 AI 依赖式多步骤创作工作流
+
+> 步骤类型固定但用户输入顺序不受限制，执行关系由 dependsOn 决定。支持图片、视频、音频、钱包、订单、任务查询和最近作品引用。
+
+### 6.6.1 生成计划
+
+`POST /api/ai/workflows/plan`
+
+```json
+{
+  "message": "生成一张原创商品图，查一下余额，再用这张图生成1秒动图",
+  "sessionNo": "ais_xxx",
+  "orderId": 1,
+  "chatProviderConfigId": 2,
+  "imageProviderConfigId": 10,
+  "videoProviderConfigId": 11,
+  "referenceWorkId": null,
+  "referenceOrderId": null
+}
+```
+
+计划阶段只生成 `workflowNo`、步骤和预计算力，不创建任务、不扣算力。
+
+### 6.6.2 确认执行
+
+`POST /api/ai/workflows/{workflowNo}/confirm`
+
+确认后依次执行图片任务、钱包查询和视频任务，图片结果会作为视频参考图。
+
+### 6.6.3 查询和取消
+
+```text
+GET  /api/ai/workflows/{workflowNo}
+POST /api/ai/workflows/{workflowNo}/cancel
+```
+
+### 6.6.4 边界
+
+- 已接单且可生成时绑定当前订单；未接单时自由创作。
+- 步骤类型：CREATE_IMAGE、CREATE_VIDEO、CREATE_AUDIO、QUERY_WALLET、QUERY_ORDER、QUERY_TASK、SELECT_RECENT_WORK。
+- 视频步骤支持 durationSeconds，Mock 视频支持 1 秒；真实 Provider 能力单独校验。
+- 视频可通过 referenceFrom 引用新生成图片的 resultUrl，或引用 SELECT_RECENT_WORK 选中作品的 resourceUrl；独立步骤可并行执行。
+- 生成步骤可使用用户选择的 providerConfigId / skillId；用户未选择时，服务端按已上架模型和语义提示自动解析。
+- 无法确定参考作品、任务或模型时，服务端返回 `CLARIFY` 或明确错误，不编造资源 ID。
+- 不接 MCP、RAG 或通用 AgentRun。
+
+---
 ## 7. 错误码冻结（5500～5799）
 
 > M0 只冻结编号；实现阶段再写入 `ErrorCode.java`。

@@ -269,6 +269,7 @@
 | `mock` | `MockAiProvider` | 无密钥也能演示（**默认**，别删） |
 | `stable-diffusion` | `StableDiffusionProvider` | 已有实现，接 SD WebUI |
 | `http` | **新增 `HttpApiProvider`** | **配置驱动**：读本表的请求/响应模板发 HTTP，接任何兼容服务商 |
+| openai | LangChain4j OpenAiChatModel | CHAT 类型使用；兼容 OpenAI Chat Completions 的服务均可配置 |
 
 连通性测试响应 `data`：
 ```json

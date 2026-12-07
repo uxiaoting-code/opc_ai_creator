@@ -23,6 +23,8 @@ public interface AiTaskRepository extends JpaRepository<AiTask, Long> {
 
     Optional<AiTask> findByTaskNo(String taskNo);
 
+    Optional<AiTask> findByTaskNoAndUserIdAndDeletedFalse(String taskNo, Long userId);
+
     Optional<AiTask> findByIdAndUserIdAndDeletedFalse(Long id, Long userId);
 
     List<AiTask> findByStatusAndResultUrlStartingWith(

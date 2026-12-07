@@ -1,9 +1,13 @@
 package com.opc.server.service;
 
+import com.opc.server.ai.AiProvider;
+import com.opc.server.ai.AiProviderRouter;
 import com.opc.server.ai.ProviderNames;
 import com.opc.server.ai.ProviderRuntimeConfig;
 import com.opc.server.ai.ProviderTestResult;
 import com.opc.server.ai.impl.HttpApiProvider;
+import com.opc.server.ai.langchain.ChatModelFactory;
+import com.opc.server.ai.langchain.ResolvedChatModel;
 import com.opc.server.common.BizException;
 import com.opc.server.common.ErrorCode;
 import com.opc.server.common.PageResult;
@@ -21,6 +25,9 @@ import com.opc.server.entity.enums.AuthType;
 import com.opc.server.entity.enums.PriceUnit;
 import com.opc.server.entity.enums.ProviderType;
 import com.opc.server.repository.AiProviderConfigRepository;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.chat.response.ChatResponse;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -47,6 +54,7 @@ public class AiProviderConfigService {
     private static final Set<String> ALLOWED_IMPLS =
             Set.of(ProviderNames.MOCK,
                     ProviderNames.STABLE_DIFFUSION,
+                    ProviderNames.OPENAI,
                     ProviderNames.HTTP,
                     ProviderNames.VOLCENGINE_VIDEO,
                     ProviderNames.VOLCENGINE_TTS,
@@ -58,11 +66,17 @@ public class AiProviderConfigService {
 
     private final AiProviderConfigRepository repository;
     private final HttpApiProvider httpApiProvider;
+    private final AiProviderRouter providerRouter;
+    private final ChatModelFactory chatModelFactory;
 
     public AiProviderConfigService(AiProviderConfigRepository repository,
-                                   HttpApiProvider httpApiProvider) {
+                                   HttpApiProvider httpApiProvider,
+                                   AiProviderRouter providerRouter,
+                                   ChatModelFactory chatModelFactory) {
         this.repository = repository;
         this.httpApiProvider = httpApiProvider;
+        this.providerRouter = providerRouter;
+        this.chatModelFactory = chatModelFactory;
     }
 
     // =========================================================================
@@ -271,7 +285,87 @@ public class AiProviderConfigService {
         if (ProviderNames.STABLE_DIFFUSION.equalsIgnoreCase(impl)) {
             return testReachable(config);
         }
+        if (ProviderNames.OPENAI.equalsIgnoreCase(impl)
+                || "openai-compatible".equalsIgnoreCase(impl)) {
+            return testChat(config);
+        }
+        if (providerRouter.isStrictRealProvider(impl)) {
+            return testManagedProvider(impl);
+        }
         return ProviderTestResponse.of(false, "不支持的 providerImpl：" + impl);
+    }
+
+    private ProviderTestResponse testChat(AiProviderConfig config) {
+        if (isBlank(config.getBaseUrl()) || isBlank(config.getApiKey())
+                || isBlank(config.getModelName())) {
+            return ProviderTestResponse.of(false,
+                    "Chat 模型未配置完整，请填写 baseUrl、modelName 和 API Key");
+        }
+        long start = System.currentTimeMillis();
+        try {
+            ResolvedChatModel resolved = chatModelFactory.resolveFromConfig(config);
+            ChatResponse response = resolved.model().chat(
+                    java.util.List.<ChatMessage>of(
+                            UserMessage.from("请只回复 OK，用于测试模型连通性。")));
+            String reply = response.aiMessage() == null ? null : response.aiMessage().text();
+            long elapsed = System.currentTimeMillis() - start;
+            boolean success = reply != null && !reply.isBlank();
+            return new ProviderTestResponse(
+                    success, success ? 200 : 0, elapsed, null,
+                    success ? null : "模型没有返回内容",
+                    reply, false,
+                    success
+                            ? "Chat 模型调用成功：" + resolved.modelName()
+                            : "Chat 模型调用失败：没有返回内容"
+            );
+        } catch (Exception e) {
+            return new ProviderTestResponse(
+                    false, 0, System.currentTimeMillis() - start,
+                    null, e.getMessage(), null, false,
+                    "Chat 模型调用失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 已托管真实 Provider 的连通性检查。
+     *
+     * <p>这些 Provider 的密钥和地址来自环境变量，不来自管理端表单。这里只检查
+     * Spring 是否注册了实现、开关是否开启以及关键配置是否完整，避免为了“测试”
+     * 真正提交一次可能计费的图片/视频/TTS 任务。真实网络调用由正式生成任务验证。
+     */
+    private ProviderTestResponse testManagedProvider(String impl) {
+        long start = System.currentTimeMillis();
+        AiProvider provider = providerRouter.routeStrict(impl).orElse(null);
+        long elapsed = System.currentTimeMillis() - start;
+        if (provider == null) {
+            return new ProviderTestResponse(false, 0, elapsed, null,
+                    "Provider 未启用或配置不完整", null, false,
+                    providerTestHint(impl));
+        }
+        return new ProviderTestResponse(true, 0, elapsed, null, null, null, false,
+                providerDisplayName(impl) + " 已启用且配置完整；"
+                        + "真实请求将在正式生成任务时发送，测试过程不会产生费用");
+    }
+
+    private String providerTestHint(String impl) {
+        String name = providerDisplayName(impl);
+        return name + " 未启用或配置不完整，请检查对应环境变量、API Key、Workspace ID 和模型名";
+    }
+
+    private String providerDisplayName(String impl) {
+        if (ProviderNames.ALIYUN_VIDEO.equals(impl)) {
+            return "阿里云可灵视频";
+        }
+        if (ProviderNames.ALIYUN_TTS.equals(impl)) {
+            return "阿里云 CosyVoice";
+        }
+        if (ProviderNames.VOLCENGINE_VIDEO.equals(impl)) {
+            return "火山引擎视频";
+        }
+        if (ProviderNames.VOLCENGINE_TTS.equals(impl)) {
+            return "火山引擎 TTS";
+        }
+        return impl;
     }
 
     /** Stable Diffusion：只做服务可达性探测，真正的生成仍由 StableDiffusionProvider 负责。 */
@@ -404,6 +498,10 @@ public class AiProviderConfigService {
 
     private static boolean hasNewSecret(String value) {
         return value != null && !value.isBlank() && !value.startsWith("****");
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     private static int normalizeTimeout(Integer seconds) {

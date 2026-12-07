@@ -400,3 +400,76 @@ flutter test
 
 > 路由自检面板原本挂在首页底部，首页做成正式页面后已挪到设置页 ——
 > 设置页本来就是「调试信息」的归属地，不会影响正式 UI。
+
+---
+
+## 九、LangChain4j AI 编排层（第一阶段）
+
+> 2026-12-06：第一阶段后端已接入 LangChain4j，但不替代 Harness。
+
+```text
+Flutter / admin-web
+        │
+        ▼
+Spring Boot /api/ai/**
+        │
+        ├── AiConversationService
+        │   ├── 会话记忆 t_ai_chat_session / t_ai_chat_message
+        │   ├── ChatModelFactory
+        │   ├── MockChatModel（无密钥演示）
+        │   └── OpenAiChatModel（openai-compatible 模式）
+        │
+        └── 原有 HarnessService → AiProvider → 模型
+```
+
+### 已落地
+
+- `dev.langchain4j:langchain4j:1.24.1`
+- `dev.langchain4j:langchain4j-open-ai:1.24.1`
+- `/api/ai/chat`
+- `/api/ai/prompt/optimize`
+- `/api/ai/chat/{sessionNo}`
+  - `/api/ai/options`：已上架模型、创作线路、最近作品、最近订单和当前工作上下文
+  - `/api/ai/assistant`：统一判断 CHAT / PLAN / CLARIFY，Flutter 不再自行用关键词决定聊天还是工作流
+- Flutter 图片/视频/音频创作页新增 AI 优化提示词/文案，并回填 Prompt 和负面提示词
+  - AI 创作助手聊天窗口内联普通问答、复杂任务计划、确认、进度和结果，已接单时携带订单上下文
+  - 聊天窗口可以选择 CHAT / IMAGE / VIDEO / AUDIO 模型与创作线路
+  - 可以选择最近图片作品作为视频参考、选择最近商单作为规划上下文；服务端负责归属校验和资源解析
+- 会话和消息落库
+  - 真实模型模式支持固定只读工具：当前工作、最近作品、最近商单、订单详情、最近任务、钱包、模型目录和线路目录
+  - 依赖式多步骤工作流：图片、视频、音频、钱包、订单、任务查询和最近作品选择，持久化到工作流表和步骤表
+  - 用户输入顺序不固定；依赖只由真实数据关系或用户明确先后要求决定
+- 工具调用写入 `t_ai_tool_call` 审计表
+- 不支持 Function Calling 的兼容模型会使用只读工具兜底，写操作仍由创作页确认
+- Mock 模式明确返回 `mock=true`
+- MySQL 追加 `t_ai_chat_session` / `t_ai_chat_message`
+
+### 边界
+
+- 不改变 `t_skill` 的创作线路语义。
+- 不改变 `HarnessScheduler` / `TaskStateService`。
+- 图片、视频、音频仍由原有 `AiProvider` 执行。
+- 提示词优化不会自动创建生成任务，用户确认后仍走 `/api/creation/**`。
+  - 参考最近商单时，后端会把当前用户可见的最近订单摘要加入规划上下文，不会把订单 ID 交给模型任意选择。
+  - 真实模型推荐在后台「大模型配置」中接一次并持久化，不需要每次启动重设环境变量：
+
+  ```text
+  admin-web/index.html?mock=0
+  → 登录管理员
+  → 大模型配置
+  → 新增模型
+  → 类型 CHAT / 实现 LangChain4j OpenAI
+  → 填写 baseUrl、modelName、API Key
+  → 保存并上架
+  ```
+
+  - `ChatModelFactory` 会按排序读取第一个已上架、配置完整的真实 CHAT 通道；演示 Mock 通道不会抢占真实模型。
+  - AI 工作流未手动选择模型时，也会按类型自动使用第一个已上架的真实 IMAGE / VIDEO / AUDIO 通道；没有真实通道时才回退原有 Skill/Mock 链路。
+  - 环境变量仍作为备用方式保留：
+
+```powershell
+$env:OPC_AI_LANGCHAIN_MODE="openai-compatible"
+$env:OPC_AI_LANGCHAIN_BASE_URL="https://your-openai-compatible-endpoint/v1"
+$env:OPC_AI_LANGCHAIN_API_KEY="..."
+$env:OPC_AI_LANGCHAIN_MODEL_NAME="your-chat-model"
+```

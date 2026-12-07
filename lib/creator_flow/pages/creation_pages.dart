@@ -17,6 +17,8 @@ import '../creator_flow_provider.dart';
 import '../creator_model_provider.dart';
 import '../creator_wallet_provider.dart';
 import '../models/creator_model.dart';
+import '../models/creator_ai.dart';
+import '../data/creator_ai_repository.dart';
 import '../models/creator_models.dart';
 import '../widgets/creator_widgets.dart';
 
@@ -173,8 +175,12 @@ class _CreationFormPageState extends State<_CreationFormPage> {
   int? _providerConfigId;
   late final List<String> _selected;
   bool _busy = false;
+  bool _optimizingPrompt = false;
   bool _pickingReference = false;
   String? _refImageUrl;
+  String? _negativePrompt;
+  String? _aiSessionNo;
+  CreatorPromptOptimization? _optimization;
 
   @override
   void initState() {
@@ -327,6 +333,88 @@ class _CreationFormPageState extends State<_CreationFormPage> {
     }
   }
 
+  Future<void> _optimizePrompt() async {
+    final basePrompt = _prompt.text.trim();
+    if (basePrompt.isEmpty) {
+      _showError('请先输入创作描述，再让 AI 优化');
+      return;
+    }
+    if (_optimizingPrompt || _busy) return;
+
+    final flow = context.read<CreatorFlowProvider>();
+    final work = flow.workContext;
+    final orderId =
+        widget.orderId ?? (work?.canGenerate == true ? work?.order?.id : null);
+
+    setState(() => _optimizingPrompt = true);
+    try {
+      final result = await context.read<CreatorAiRepository>().optimizePrompt(
+        sessionNo: _aiSessionNo,
+        prompt: basePrompt,
+        mediaType: _mediaType,
+        orderId: orderId,
+      );
+      if (!mounted) return;
+      setState(() {
+        _prompt.text = result.prompt;
+        _prompt.selection = TextSelection.collapsed(
+          offset: result.prompt.length,
+        );
+        _negativePrompt = result.negativePrompt.isEmpty
+            ? null
+            : result.negativePrompt;
+        _aiSessionNo = result.sessionNo;
+        _optimization = result;
+      });
+      _showError(result.mock ? '已用 Mock AI 优化，确认后再生成' : 'AI 提示词优化完成');
+    } on ApiException catch (e) {
+      _showError(e.message);
+    } finally {
+      if (mounted) setState(() => _optimizingPrompt = false);
+    }
+  }
+
+  Future<void> _generateFromAiPlan() async {
+    final optimization = _optimization;
+    if (optimization == null) {
+      _showError('请先让 AI 优化提示词');
+      return;
+    }
+    final flow = context.read<CreatorFlowProvider>();
+    final work = flow.workContext;
+    if (work?.hasActiveWork == true && work?.canGenerate == false) {
+      _showError(work?.reason ?? '当前订单不可继续生成');
+      return;
+    }
+    final order = work?.canGenerate == true ? work?.order : null;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('AI 方案生成'),
+        content: Text(
+          order == null
+              ? '将按 AI 优化后的方案创建自由创作任务。生成后可在任务页查看结果。'
+              : '将按 AI 优化后的方案创建任务，并绑定当前订单“${order.title}”。'
+                    '生成后可在任务页查看结果。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('再调整'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('确认生成'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      await _generate();
+    }
+  }
+
   Future<void> _generate() async {
     final flow = context.read<CreatorFlowProvider>();
     final work = flow.workContext;
@@ -368,6 +456,7 @@ class _CreationFormPageState extends State<_CreationFormPage> {
             skillId: selectedSkill!.id,
             providerConfigId: selectedModel.id,
             prompt: prompt,
+            negativePrompt: _negativePrompt,
             refImageUrl: _refImageUrl,
             orderId: activeOrderId,
           );
@@ -376,6 +465,7 @@ class _CreationFormPageState extends State<_CreationFormPage> {
             skillId: selectedSkill!.id,
             providerConfigId: selectedModel.id,
             prompt: prompt,
+            negativePrompt: _negativePrompt,
             refImageUrl: _refImageUrl!,
             orderId: activeOrderId,
           );
@@ -551,6 +641,90 @@ class _CreationFormPageState extends State<_CreationFormPage> {
                         alignLabelWithHint: true,
                       ),
                     ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ActionChip(
+                          avatar: _optimizingPrompt
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.auto_awesome_rounded,
+                                  size: 17,
+                                  color: AppColors.sage,
+                                ),
+                          label: Text(
+                            _optimizingPrompt
+                                ? 'AI 优化中…'
+                                : widget.audioMode
+                                ? 'AI 优化文案'
+                                : 'AI 优化提示词',
+                          ),
+                          onPressed: _busy || _optimizingPrompt
+                              ? null
+                              : _optimizePrompt,
+                        ),
+                        if (_optimization?.mock == true)
+                          const Chip(
+                            avatar: Icon(Icons.science_outlined, size: 16),
+                            label: Text('Mock AI'),
+                          ),
+                      ],
+                    ),
+                    if (_optimization != null) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.sage.withValues(alpha: 0.07),
+                          borderRadius: BorderRadius.circular(
+                            AppSpacing.radiusMd,
+                          ),
+                          border: Border.all(
+                            color: AppColors.sage.withValues(alpha: 0.18),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'AI 已回填提示词',
+                              style: Theme.of(context).textTheme.labelLarge
+                                  ?.copyWith(color: AppColors.sage),
+                            ),
+                            if (_optimization!.style.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                '风格：${_optimization!.style}',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                            if (_optimization!.reason.isNotEmpty) ...[
+                              const SizedBox(height: 3),
+                              Text(
+                                _optimization!.reason,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                            const SizedBox(height: 10),
+                            FilledButton.tonalIcon(
+                              onPressed: _busy ? null : _generateFromAiPlan,
+                              icon: const Icon(Icons.bolt_rounded, size: 18),
+                              label: const Text('使用 AI 方案生成'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 18),
                     const FormFieldLabel('模型', required: true),
                     if (modelProvider.isLoading(_mediaType) &&

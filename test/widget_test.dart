@@ -406,6 +406,28 @@ void main() {
       expect(find.text('接单大厅'), findsOneWidget);
     });
 
+    testWidgets('创作首页可以进入 AI 创作助手', (tester) async {
+      usePhoneViewport(tester);
+      await tester.pumpWidget(await buildApp(loggedIn: true));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+
+      await tester.tap(find.text('创作'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+
+      expect(find.text('AI 创作助手'), findsOneWidget);
+      await tester.tap(find.text('AI 创作助手'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+
+      expect(find.text('AI 创作助手'), findsWidgets);
+      expect(find.textContaining('我是 AI 创作助手'), findsOneWidget);
+      expect(find.text('帮我把创作需求写得更专业'), findsOneWidget);
+      expect(find.text('用最近作品生成1秒视频，顺便查余额'), findsOneWidget);
+      expect(find.textContaining('我会先给出计划'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
     testWidgets('创作首页可以打开文生图页面且小屏幕不溢出', (tester) async {
       usePhoneViewport(tester);
       await tester.pumpWidget(await buildApp(loggedIn: true));
@@ -421,6 +443,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 600));
 
       expect(find.text('文生图'), findsWidgets);
+      expect(find.text('AI 优化提示词'), findsOneWidget);
       expect(find.textContaining('预计消耗 12 算力'), findsOneWidget);
       expect(find.text('二次元插画'), findsWidgets);
       expect(find.text('TT Image 2'), findsWidgets);

@@ -12,6 +12,7 @@ import com.opc.server.harness.AsyncProviderPoller;
 import com.opc.server.harness.HarnessProperties;
 import com.opc.server.harness.TaskStateService;
 import com.opc.server.repository.AiTaskRepository;
+import com.opc.server.storage.GeneratedMediaLocalizer;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Pageable;
 
@@ -71,7 +72,11 @@ class AsyncProviderPollerTest {
         };
 
         AiProviderRouter router = new AiProviderRouter(List.of(provider));
-        AsyncProviderPoller poller = new AsyncProviderPoller(repository, router, stateService, properties);
+        GeneratedMediaLocalizer localizer = mock(GeneratedMediaLocalizer.class);
+        when(localizer.localize(any(AiTaskResult.class), any(), any()))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        AsyncProviderPoller poller = new AsyncProviderPoller(
+                repository, router, stateService, properties, localizer);
 
         when(repository.findRunningAsyncTasks(eq(TaskStatus.RUNNING), any(Pageable.class)))
                 .thenReturn(List.of(task));

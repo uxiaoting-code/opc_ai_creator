@@ -7,6 +7,7 @@ import 'core/network/api_client.dart';
 import 'creator_flow/creator_flow_provider.dart';
 import 'creator_flow/creator_model_provider.dart';
 import 'creator_flow/creator_wallet_provider.dart';
+import 'creator_flow/data/creator_ai_repository.dart';
 import 'creator_flow/creator_router.dart';
 import 'creator_flow/data/creator_model_repository.dart';
 import 'creator_flow/data/creator_wallet_repository.dart';
@@ -39,6 +40,7 @@ class OpcApp extends StatefulWidget {
     required this.taskRepository,
     required this.materialRepository,
     required this.promptRepository,
+    this.creatorAiRepository,
     this.creatorModelProvider,
   });
 
@@ -60,6 +62,7 @@ class OpcApp extends StatefulWidget {
 
   /// Prompt 知识库数据仓库。
   final PromptRepository promptRepository;
+  final CreatorAiRepository? creatorAiRepository;
   final CreatorModelProvider? creatorModelProvider;
 
   @override
@@ -69,6 +72,14 @@ class OpcApp extends StatefulWidget {
 class _OpcAppState extends State<OpcApp> {
   /// 路由只创建一次，避免每次 build 都重建整个路由表。
   late final CreatorRouter _appRouter = CreatorRouter(widget.authProvider);
+  late final CreatorAiRepository _creatorAiRepository;
+
+  @override
+  void initState() {
+    super.initState();
+    _creatorAiRepository =
+        widget.creatorAiRepository ?? CreatorAiRepository(widget.apiClient);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -111,6 +122,7 @@ class _OpcAppState extends State<OpcApp> {
         Provider<TaskRepository>.value(value: widget.taskRepository),
         Provider<MaterialRepository>.value(value: widget.materialRepository),
         Provider<PromptRepository>.value(value: widget.promptRepository),
+        Provider<CreatorAiRepository>.value(value: _creatorAiRepository),
       ],
       child: Consumer<ThemeProvider>(
         builder: (context, themeProvider, _) {

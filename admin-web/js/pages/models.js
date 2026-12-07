@@ -21,6 +21,7 @@
   const implMeta = {
     mock: 'Mock 演示',
     http: 'HTTP 模板',
+    openai: 'LangChain4j OpenAI',
     'stable-diffusion': 'Stable Diffusion',
     'volcengine-video': '火山引擎视频',
     'volcengine-tts': '火山引擎 TTS',

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:video_player/video_player.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/theme/app_colors.dart';
@@ -151,10 +152,10 @@ class _WorkCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rawUrl = work.coverUrl?.isNotEmpty == true
-        ? work.coverUrl!
-        : work.resourceUrl;
-    final url = AppConfig.resolveAssetUrl(rawUrl);
+    final rawCover = work.coverUrl?.isNotEmpty == true
+        ? work.coverUrl
+        : (work.isVideo ? null : work.resourceUrl);
+    final url = rawCover == null ? '' : AppConfig.resolveAssetUrl(rawCover);
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
@@ -239,10 +240,10 @@ class _WorkDetailSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rawUrl = work.coverUrl?.isNotEmpty == true
-        ? work.coverUrl!
-        : work.resourceUrl;
-    final url = AppConfig.resolveAssetUrl(rawUrl);
+    final rawCover = work.coverUrl?.isNotEmpty == true
+        ? work.coverUrl
+        : (work.isVideo ? null : work.resourceUrl);
+    final url = rawCover == null ? '' : AppConfig.resolveAssetUrl(rawCover);
     return FractionallySizedBox(
       heightFactor: 0.78,
       child: Container(
@@ -280,7 +281,16 @@ class _WorkDetailSheet extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  if (url.isNotEmpty)
+                  if (work.isVideo)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(
+                        AppSpacing.radiusHero,
+                      ),
+                      child: _WorkVideoPlayer(
+                        url: AppConfig.resolveAssetUrl(work.resourceUrl),
+                      ),
+                    )
+                  else if (url.isNotEmpty)
                     ClipRRect(
                       borderRadius: BorderRadius.circular(
                         AppSpacing.radiusHero,
@@ -305,6 +315,124 @@ class _WorkDetailSheet extends StatelessWidget {
                 ],
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WorkVideoPlayer extends StatefulWidget {
+  const _WorkVideoPlayer({required this.url});
+
+  final String url;
+
+  @override
+  State<_WorkVideoPlayer> createState() => _WorkVideoPlayerState();
+}
+
+class _WorkVideoPlayerState extends State<_WorkVideoPlayer> {
+  VideoPlayerController? _controller;
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    if (widget.url.isEmpty) {
+      setState(() {
+        _loading = false;
+        _error = '视频地址为空';
+      });
+      return;
+    }
+    final controller = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+    _controller = controller;
+    try {
+      await controller.initialize();
+      if (!mounted || _controller != controller) {
+        await controller.dispose();
+        return;
+      }
+      setState(() => _loading = false);
+    } catch (error) {
+      if (!mounted || _controller != controller) {
+        await controller.dispose();
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _error = '视频加载失败：$error';
+      });
+    }
+  }
+
+  Future<void> _toggle() async {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    if (controller.value.isPlaying) {
+      await controller.pause();
+    } else {
+      if (controller.value.position >= controller.value.duration) {
+        await controller.seekTo(Duration.zero);
+      }
+      await controller.play();
+    }
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return Container(
+        height: 300,
+        color: AppColors.sageTint,
+        child: const Center(child: CircularProgressIndicator()),
+      );
+    }
+    if (_error != null) {
+      return Container(
+        height: 300,
+        color: AppColors.sageTint,
+        padding: const EdgeInsets.all(20),
+        child: Center(
+          child: Text(
+            _error!,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: AppColors.statusFailed),
+          ),
+        ),
+      );
+    }
+    final controller = _controller!;
+    return GestureDetector(
+      onTap: _toggle,
+      child: Container(
+        height: 300,
+        color: Colors.black,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            AspectRatio(
+              aspectRatio: controller.value.aspectRatio,
+              child: VideoPlayer(controller),
+            ),
+            if (!controller.value.isPlaying)
+              const Icon(
+                Icons.play_circle_fill_rounded,
+                color: Colors.white,
+                size: 58,
+              ),
           ],
         ),
       ),

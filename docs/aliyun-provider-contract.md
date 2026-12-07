@@ -50,8 +50,9 @@ X-DashScope-Async: enable
 }
 ```
 
-`first_frame.url` 必须是供应商可公开访问的 HTTP/HTTPS 地址。项目本地
-`/upload/...` 路径不能直接传给百炼。
+`first_frame.url` 支持公网 HTTP/HTTPS 地址或 Base64 图片。项目本地
+`/upload/...` 路径由 Provider 读取磁盘文件后自动转换为
+`data:image/png;base64,...`，不会再把本地路径直接传给百炼。
 
 状态映射：
 
@@ -144,3 +145,17 @@ API Key、业务空间和模型必须属于同一地域（华北2·北京）。�
 - 401/403 错误会保留供应商 `code/message`，便于排查 Key、额度和模型授权；
 - 日志与 API 响应不得输出 API Key；
 - `MockAiProvider` 继续作为显式 Mock 线路保留。
+
+## 6. 管理后台连通性测试
+
+管理端模型配置页保存的 `providerImpl = aliyun-kling-video` 会路由到
+`AliyunKlingVideoProvider`。真实 Provider 的 API Key、Workspace ID、Base URL
+和模型名来自后端环境变量，管理端弹窗里填写的 `baseUrl` / `apiKey` 不会传给该实现。
+
+“连通性测试”不会提交真实的视频生成任务，避免产生费用。它验证：
+
+- Provider 是否已由 Spring 注册；
+- 环境变量开关是否开启；
+- API Key、Workspace ID、Base URL 和模型名等关键配置是否完整。
+
+正式网络连通性、鉴权、模型额度和生成能力由实际生成任务验证。

@@ -401,6 +401,11 @@ class _CreateHomePageState extends State<CreateHomePage> {
                 const SizedBox(height: 16),
                 _CourseBanner(onTap: () => context.go('/course')),
                 const SizedBox(height: 16),
+                _AiAssistantEntry(
+                  hasOrder: order != null,
+                  onTap: () => context.push('/ai/assistant'),
+                ),
+                const SizedBox(height: 16),
                 _QuickEntries(
                   onCourse: () => context.go('/course'),
                   onMarket: () => context.go('/market'),
@@ -1216,6 +1221,61 @@ class _VideoRefSlot extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _AiAssistantEntry extends StatelessWidget {
+  const _AiAssistantEntry({required this.hasOrder, required this.onTap});
+
+  final bool hasOrder;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return GlassPanel(
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      backgroundColor: AppColors.sage.withValues(alpha: 0.1),
+      borderColor: AppColors.sage.withValues(alpha: 0.22),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              gradient: AppColors.primaryGradient,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Icon(
+              Icons.auto_awesome_rounded,
+              color: Colors.white,
+              size: 21,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('AI 创作助手', style: theme.textTheme.titleSmall),
+                const SizedBox(height: 3),
+                Text(
+                  hasOrder ? '结合当前订单聊天、优化提示词和多步骤创作' : '自由创作聊天、优化提示词和多步骤创作',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          const Icon(
+            Icons.arrow_forward_rounded,
+            color: AppColors.sage,
+            size: 18,
+          ),
+        ],
       ),
     );
   }

@@ -6,6 +6,7 @@ import com.opc.server.ai.AiTaskResult;
 import com.opc.server.entity.AiTask;
 import com.opc.server.entity.enums.TaskStatus;
 import com.opc.server.repository.AiTaskRepository;
+import com.opc.server.storage.GeneratedMediaLocalizer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
@@ -27,15 +28,18 @@ public class AsyncProviderPoller {
     private final AiProviderRouter providerRouter;
     private final TaskStateService stateService;
     private final HarnessProperties properties;
+    private final GeneratedMediaLocalizer mediaLocalizer;
 
     public AsyncProviderPoller(AiTaskRepository taskRepository,
                                AiProviderRouter providerRouter,
                                TaskStateService stateService,
-                               HarnessProperties properties) {
+                               HarnessProperties properties,
+                               GeneratedMediaLocalizer mediaLocalizer) {
         this.taskRepository = taskRepository;
         this.providerRouter = providerRouter;
         this.stateService = stateService;
         this.properties = properties;
+        this.mediaLocalizer = mediaLocalizer;
     }
 
     @Scheduled(fixedDelayString = "${opc.harness.async-poll-interval-ms:3000}")
@@ -55,7 +59,14 @@ public class AsyncProviderPoller {
                 if (!result.success()) {
                     stateService.markFailed(task.getId(), result.errorMessage());
                 } else if (result.resultUrl() != null && !result.resultUrl().isBlank()) {
-                    stateService.markSuccess(task.getId(), result);
+                    try {
+                        stateService.markSuccess(task.getId(),
+                                mediaLocalizer.localize(
+                                        result, task.getType(), task.getTaskNo()));
+                    } catch (Exception e) {
+                        stateService.markFailed(task.getId(),
+                                "生成成功，但媒体转存失败：" + e.getMessage());
+                    }
                 } else {
                     int progress = result.progress() == null ? 50 : result.progress();
                     stateService.updateProgress(task.getId(), progress);

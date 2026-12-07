@@ -1,5 +1,7 @@
 package com.opc.server.controller;
 
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Size;
 
 /**
@@ -28,6 +30,8 @@ public record CreationRequest(
         String refImageUrl,
 
         /** 关联的接单订单 ID；工作台生成时必填。 */
-        Long orderId
+        Long orderId,
+
+        @Min(1) @Max(10) Integer durationSeconds
 ) {
 }

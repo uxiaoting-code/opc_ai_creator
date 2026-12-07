@@ -15,10 +15,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -37,7 +33,6 @@ public class AliyunCosyVoiceTtsProvider implements AiProvider {
     private final AliyunCosyVoiceTtsProperties properties;
     private final ObjectMapper objectMapper;
     private final FileStorageService storage;
-    private final HttpClient httpClient;
 
     public AliyunCosyVoiceTtsProvider(AliyunCosyVoiceTtsProperties properties,
                                       ObjectMapper objectMapper,
@@ -45,10 +40,6 @@ public class AliyunCosyVoiceTtsProvider implements AiProvider {
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.storage = storage;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(15))
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
     }
 
     @Override
@@ -83,17 +74,15 @@ public class AliyunCosyVoiceTtsProvider implements AiProvider {
             String voice = resolveVoice(stringParam(
                     request, "voiceCode", properties.getVoice()));
             String body = objectMapper.writeValueAsString(buildBody(request, voice, format));
-            HttpRequest httpRequest = HttpRequest.newBuilder(
-                            URI.create(baseUrl() + properties.getCreatePath()))
-                    .timeout(Duration.ofSeconds(properties.getTimeoutSeconds()))
-                    .header("Authorization", "Bearer " + properties.getApiKey())
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
-                    .build();
-
             listener.onProgress(25);
-            HttpResponse<String> response = httpClient.send(
-                    httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            LegacyHttpTransport.Response response = LegacyHttpTransport.send(
+                    "POST",
+                    URI.create(baseUrl() + properties.getCreatePath()),
+                    body,
+                    Map.of(
+                            "Authorization", "Bearer " + properties.getApiKey(),
+                            "Content-Type", "application/json"),
+                    Duration.ofSeconds(properties.getTimeoutSeconds()));
             JsonNode root = parse(response.body());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 return AiTaskResult.fail(errorMessage(root, response.statusCode()), elapsed(start));
@@ -119,9 +108,6 @@ public class AliyunCosyVoiceTtsProvider implements AiProvider {
             return AiTaskResult.fail(
                     "Aliyun CosyVoice response did not contain audio URL or audio data",
                     elapsed(start));
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return AiTaskResult.fail("Aliyun CosyVoice request interrupted", elapsed(start));
         } catch (Exception e) {
             log.warn("Aliyun CosyVoice submit failed taskNo={}: {}",
                     request.taskNo(), e.getMessage());
