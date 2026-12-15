@@ -19,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 
-/** Adds Aliyun-only model catalog rows and fallback skill routes when enabled. */
+/** Adds Aliyun model catalog rows and fallback skill routes. */
 @Component
 @Order(8)
 @ConditionalOnProperty(prefix = "opc.seed", name = "enabled",
@@ -27,6 +27,8 @@ import java.math.BigDecimal;
 public class AliyunProviderSeeder implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(AliyunProviderSeeder.class);
+    private static final String VIDEO_CHANNEL = "ALIYUN-KLING-VIDEO";
+    private static final String TTS_CHANNEL = "ALIYUN-COSYVOICE";
 
     private final AiProviderConfigRepository providerRepository;
     private final SkillRepository skillRepository;
@@ -46,35 +48,47 @@ public class AliyunProviderSeeder implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
-        if (videoProperties.isEnabled()) {
-            seedVideoModel();
-        }
-        if (ttsProperties.isEnabled()) {
-            seedTtsModel();
-        }
+        seedVideoModel();
+        seedTtsModel();
     }
 
     private void seedVideoModel() {
-        if (!providerRepository.existsByChannelAndDeletedFalse("ALIYUN-KLING-VIDEO")) {
+        String baseUrl = resolveBaseUrl(
+                videoProperties.getBaseUrl(), videoProperties.getWorkspaceId());
+        String apiKey = videoProperties.isEnabled()
+                ? trimToNull(videoProperties.getApiKey()) : null;
+        String model = trimToNull(videoProperties.getModel());
+        AiProviderConfig existing = providerRepository
+                .findByChannelAndDeletedFalse(VIDEO_CHANNEL)
+                .orElse(null);
+
+        if (existing == null) {
             providerRepository.save(AiProviderConfig.builder()
                     .name("可灵 AI 视频 · 阿里云百炼")
                     .vendor("阿里云百炼")
                     .type("VIDEO")
-                    .channel("ALIYUN-KLING-VIDEO")
-                    .modelName(videoProperties.getModel())
-                    .baseUrl(videoProperties.getBaseUrl())
+                    .channel(VIDEO_CHANNEL)
+                    .modelName(model)
+                    .baseUrl(baseUrl)
+                    .apiKey(apiKey)
                     .providerImpl(ProviderNames.ALIYUN_VIDEO)
                     .authType("API_KEY")
                     .requestMethod("POST")
                     .requestContentType("application/json")
                     .priceUnit("CALL")
                     .timeoutSeconds(videoProperties.getTimeoutSeconds())
-                    .online(true)
+                    .online(videoProperties.isEnabled()
+                            && apiKey != null && baseUrl != null)
                     .sortOrder(31)
-                    .remark("API Key is read from OPC_PROVIDER_ALIYUN_VIDEO_API_KEY")
+                    .remark("可在管理端维护 baseUrl、模型名、API Key 和超时；"
+                            + "未配置时回退 OPC_PROVIDER_ALIYUN_VIDEO_* 环境变量")
                     .deleted(false)
                     .build());
             log.info("Added Aliyun Kling video model catalog row");
+        } else if (fillBlankProviderConfig(existing, baseUrl, apiKey, model,
+                videoProperties.getTimeoutSeconds())) {
+            providerRepository.save(existing);
+            log.info("Updated blank Aliyun Kling video model configuration from environment");
         }
 
         if (!skillRepository.existsByCode("aliyun_kling_video_v1")) {
@@ -103,26 +117,42 @@ public class AliyunProviderSeeder implements ApplicationRunner {
     }
 
     private void seedTtsModel() {
-        if (!providerRepository.existsByChannelAndDeletedFalse("ALIYUN-COSYVOICE")) {
+        String baseUrl = resolveBaseUrl(
+                ttsProperties.getBaseUrl(), ttsProperties.getWorkspaceId());
+        String apiKey = ttsProperties.isEnabled()
+                ? trimToNull(ttsProperties.getApiKey()) : null;
+        String model = trimToNull(ttsProperties.getModel());
+        AiProviderConfig existing = providerRepository
+                .findByChannelAndDeletedFalse(TTS_CHANNEL)
+                .orElse(null);
+
+        if (existing == null) {
             providerRepository.save(AiProviderConfig.builder()
                     .name("CosyVoice TTS · 阿里云百炼")
                     .vendor("阿里云百炼")
                     .type("AUDIO")
-                    .channel("ALIYUN-COSYVOICE")
-                    .modelName(ttsProperties.getModel())
-                    .baseUrl(ttsProperties.getBaseUrl())
+                    .channel(TTS_CHANNEL)
+                    .modelName(model)
+                    .baseUrl(baseUrl)
+                    .apiKey(apiKey)
                     .providerImpl(ProviderNames.ALIYUN_TTS)
                     .authType("API_KEY")
                     .requestMethod("POST")
                     .requestContentType("application/json")
                     .priceUnit("CALL")
                     .timeoutSeconds(ttsProperties.getTimeoutSeconds())
-                    .online(true)
+                    .online(ttsProperties.isEnabled()
+                            && apiKey != null && baseUrl != null)
                     .sortOrder(32)
-                    .remark("API Key is read from OPC_PROVIDER_ALIYUN_TTS_API_KEY")
+                    .remark("可在管理端维护 baseUrl、模型名、API Key 和超时；"
+                            + "未配置时回退 OPC_PROVIDER_ALIYUN_TTS_* 环境变量")
                     .deleted(false)
                     .build());
             log.info("Added Aliyun CosyVoice model catalog row");
+        } else if (fillBlankProviderConfig(existing, baseUrl, apiKey, model,
+                ttsProperties.getTimeoutSeconds())) {
+            providerRepository.save(existing);
+            log.info("Updated blank Aliyun CosyVoice model configuration from environment");
         }
 
         if (!skillRepository.existsByCode("aliyun_cosyvoice_v1")) {
@@ -148,5 +178,59 @@ public class AliyunProviderSeeder implements ApplicationRunner {
                     .status(1)
                     .build());
         }
+    }
+
+    private boolean fillBlankProviderConfig(AiProviderConfig config,
+                                            String baseUrl,
+                                            String apiKey,
+                                            String model,
+                                            int timeoutSeconds) {
+        boolean changed = false;
+        if (isBlank(config.getBaseUrl()) && baseUrl != null) {
+            config.setBaseUrl(baseUrl);
+            changed = true;
+        }
+        if (isBlank(config.getApiKey()) && apiKey != null) {
+            config.setApiKey(apiKey);
+            changed = true;
+        }
+        if (isBlank(config.getModelName()) && model != null) {
+            config.setModelName(model);
+            changed = true;
+        }
+        if (isBlank(config.getAuthType())) {
+            config.setAuthType("API_KEY");
+            changed = true;
+        }
+        if (config.getTimeoutSeconds() == null || config.getTimeoutSeconds() <= 0) {
+            config.setTimeoutSeconds(timeoutSeconds);
+            changed = true;
+        }
+        return changed;
+    }
+
+    private String resolveBaseUrl(String configuredBaseUrl, String workspaceId) {
+        String baseUrl = trimToNull(configuredBaseUrl);
+        if (baseUrl != null) {
+            return baseUrl.endsWith("/")
+                    ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        }
+        String workspace = trimToNull(workspaceId);
+        if (workspace == null) {
+            return null;
+        }
+        return "https://" + workspace + ".cn-beijing.maas.aliyuncs.com";
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 }

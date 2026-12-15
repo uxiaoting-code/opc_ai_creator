@@ -1,9 +1,12 @@
 package com.opc.server;
 
+import com.opc.server.ai.AiProvider;
+import com.opc.server.ai.AiProviderRouter;
 import com.opc.server.ai.AiTaskRequest;
 import com.opc.server.ai.AiTaskResult;
 import com.opc.server.ai.ProgressListener;
 import com.opc.server.ai.ProviderNames;
+import com.opc.server.ai.ProviderRuntimeConfig;
 import com.opc.server.ai.impl.AliyunCosyVoiceTtsProvider;
 import com.opc.server.ai.impl.AliyunKlingVideoProvider;
 import com.opc.server.config.AliyunCosyVoiceTtsProperties;
@@ -27,6 +30,7 @@ import java.net.Socket;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -142,6 +146,93 @@ class AliyunProviderTest {
                 .contains("\"rate\":1.1");
         assertThat(result.resultJson()).contains("\"kind\":\"audio\"");
         assertThat(provider.getName()).isEqualTo(ProviderNames.ALIYUN_TTS);
+    }
+
+    @Test
+    void configuredProvidersUseDatabaseValuesWithoutEnvironment(@TempDir Path tempDir) {
+        StorageProperties storageProperties = new StorageProperties();
+        storageProperties.setUploadDir(tempDir.toString());
+        FileStorageService storage = new FileStorageService(storageProperties);
+        String baseUrl = "http://127.0.0.1:" + port;
+
+        AliyunKlingVideoProperties videoProperties = new AliyunKlingVideoProperties();
+        videoProperties.setCreatePath("/create-video");
+        videoProperties.setQueryPath("/tasks/{{providerTaskId}}");
+        AliyunKlingVideoProvider videoProvider = new AliyunKlingVideoProvider(
+                videoProperties, objectMapper, storage);
+        ProviderRuntimeConfig videoConfig = runtimeConfig(
+                ProviderNames.ALIYUN_VIDEO,
+                "kling/kling-v3-omni-video-generation",
+                "VIDEO",
+                baseUrl,
+                "db-video-key");
+        AiProvider routedVideo = new AiProviderRouter(List.of(videoProvider))
+                .routeByConfig(videoConfig);
+
+        assertThat(videoProvider.isAvailable()).isFalse();
+        assertThat(routedVideo.isAvailable()).isTrue();
+        AiTaskRequest videoRequest = new AiTaskRequest(
+                "task-db-video", TaskType.IMAGE_TO_VIDEO,
+                "轻微移动", null, "https://cdn.example/frame.png",
+                "aliyun_kling_video_v1", videoConfig.modelName(),
+                20, 6.0, 1024, 576, null, 0, Map.of("durationSeconds", 5));
+        AiTaskResult submitted = routedVideo.submit(videoRequest, ProgressListener.NOOP);
+        assertThat(submitted.success()).isTrue();
+        assertThat(submitted.providerTaskId()).isEqualTo("kling-job-1");
+        assertThat(routedVideo.query("kling-job-1").resultUrl())
+                .isEqualTo("https://cdn.example/kling.mp4");
+
+        AliyunCosyVoiceTtsProperties ttsProperties = new AliyunCosyVoiceTtsProperties();
+        ttsProperties.setCreatePath("/create-tts");
+        AliyunCosyVoiceTtsProvider ttsProvider = new AliyunCosyVoiceTtsProvider(
+                ttsProperties, objectMapper, storage);
+        ProviderRuntimeConfig ttsConfig = runtimeConfig(
+                ProviderNames.ALIYUN_TTS,
+                "cosyvoice-v3-plus",
+                "AUDIO",
+                baseUrl,
+                "db-tts-key");
+        AiProvider routedTts = new AiProviderRouter(List.of(ttsProvider))
+                .routeByConfig(ttsConfig);
+
+        assertThat(ttsProvider.isAvailable()).isFalse();
+        assertThat(routedTts.isAvailable()).isTrue();
+        AiTaskRequest ttsRequest = new AiTaskRequest(
+                "task-db-tts", TaskType.TEXT_TO_AUDIO,
+                "数据库配置语音测试", null, null,
+                "aliyun_cosyvoice_v1", ttsConfig.modelName(),
+                0, null, 0, 0, null, 0,
+                Map.of("voiceCode", "longanyang", "format", "mp3"));
+        assertThat(routedTts.submit(ttsRequest, ProgressListener.NOOP).success()).isTrue();
+    }
+
+    private ProviderRuntimeConfig runtimeConfig(String impl,
+                                                String model,
+                                                String type,
+                                                String baseUrl,
+                                                String apiKey) {
+        return new ProviderRuntimeConfig(
+                impl,
+                "Database " + impl,
+                model,
+                type,
+                baseUrl,
+                "API_KEY",
+                apiKey,
+                null,
+                null,
+                "POST",
+                null,
+                "application/json",
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                45);
     }
 
     private void serve() {

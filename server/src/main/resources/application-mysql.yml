@@ -23,7 +23,7 @@ spring:
     #                              "Public Key Retrieval is not allowed"
     #   serverTimezone           → 不加可能报 "server time zone value is unrecognized"
     #                              导致时间字段整体偏移 8 小时
-    url: jdbc:mysql://127.0.0.1:3306/ai_image_video?characterEncoding=UTF-8&sslMode=DISABLED&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+    url: ${SPRING_DATASOURCE_URL:jdbc:mysql://127.0.0.1:3306/ai_image_video?characterEncoding=UTF-8&sslMode=DISABLED&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai}
     driver-class-name: com.mysql.cj.jdbc.Driver
 
     # 账号密码：默认值可直接跑，想改又不想动文件就设环境变量

@@ -237,6 +237,8 @@
 - [x] 后端新增个人中心统计 HTTP 鉴权测试，并核对 admin-web 主要调用路径；完整后端测试 47 项通过。
 - [x] 新增火山引擎视频/TTS Provider、异步轮询框架和 `docs/ai-provider-contract.md`；完整后端测试 54 项通过。
 - [x] 新增阿里云可灵视频与 CosyVoice TTS Provider、模型目录 Seeder 和 `docs/aliyun-provider-contract.md`；完整后端测试 56 项通过。
+- [x] 阿里云可灵视频/CosyVoice 的 Base URL、模型名、API Key 和超时可保存到模型配置数据库，Seeder 可把首次环境变量配置补入数据库，环境变量保留为兜底。
+- [x] Docker 交付配置：Nginx 单入口、Flutter Web/admin-web 静态资源、Spring Boot、MySQL 8、持久化卷与 `.env.example`。
 - [x] 音频结果页新增播放/暂停、进度条和试听入口；音频下载改为正确的 MP3/音频 MIME，Android 保存到 Music 目录。
 - [x] 修正钱包流水可提现余额链：提现成功不再重复扣减，接口补充变动前余额和可提现变动，流水页展示每笔前后余额。
 - [x] LangChain4j AI 助手支持模型/线路选择、最近作品与最近商单查询、统一意图分流和补充信息追问。

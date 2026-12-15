@@ -106,9 +106,47 @@ output.audio.data
 Flutter 现有音色值（如 `warm_female`）不是 CosyVoice 官方音色编号。Provider
 会使用配置的默认音色；调用方显式传入 `long...` 开头的官方音色时才会透传。
 
-## 4. 环境变量
+## 4. 配置来源与优先级
 
-密钥只能通过环境变量提供，不能写入 Git、Flutter、admin-web 或日志。
+两个 Provider 优先读取管理端 `t_ai_provider_config` 中对应模型配置：
+
+```text
+baseUrl       -> 阿里云百炼接口根地址
+modelName     -> kling/kling-v3-omni-video-generation 或 cosyvoice-v3-plus
+apiKey        -> 阿里云百炼 API Key
+timeoutSeconds -> 单次请求超时
+```
+
+后台未填写的字段再回退环境变量。真实 Key 不得写入 Git、Flutter、日志或响应；
+它只保存在本地 H2 数据库或部署环境变量中。admin-web 读取详情时只返回脱敏值。
+
+服务端 Seeder 启动时会创建两个模型目录行；如果数据库行的 `baseUrl` / `apiKey` /
+`modelName` 为空且启动环境中存在对应值，会把这些值补入本地数据库。之后重启后端
+不再要求保留这些环境变量。已有非空配置不会被 Seeder 覆盖。
+
+### 可灵视频后台配置
+
+```text
+Provider 实现：aliyun-kling-video
+baseUrl：https://ws-xxxxxxxx.cn-beijing.maas.aliyuncs.com
+上游模型名：kling/kling-v3-omni-video-generation
+鉴权方式：API Key
+超时：900
+```
+
+### CosyVoice 后台配置
+
+```text
+Provider 实现：aliyun-cosyvoice
+baseUrl：https://ws-xxxxxxxx.cn-beijing.maas.aliyuncs.com
+上游模型名：cosyvoice-v3-plus
+鉴权方式：API Key
+超时：180
+```
+
+### 环境变量兜底
+
+环境变量仍保留，用于首次启动、容器部署或数据库未填 Key 的情况。
 
 ### 可灵视频
 
@@ -149,13 +187,14 @@ API Key、业务空间和模型必须属于同一地域（华北2·北京）。�
 ## 6. 管理后台连通性测试
 
 管理端模型配置页保存的 `providerImpl = aliyun-kling-video` 会路由到
-`AliyunKlingVideoProvider`。真实 Provider 的 API Key、Workspace ID、Base URL
-和模型名来自后端环境变量，管理端弹窗里填写的 `baseUrl` / `apiKey` 不会传给该实现。
+`AliyunKlingVideoProvider`，并优先使用当前模型配置中的 `baseUrl`、`modelName`、
+`apiKey` 和 `timeoutSeconds`。`aliyun-cosyvoice` 使用相同优先级。
 
 “连通性测试”不会提交真实的视频生成任务，避免产生费用。它验证：
 
 - Provider 是否已由 Spring 注册；
-- 环境变量开关是否开启；
-- API Key、Workspace ID、Base URL 和模型名等关键配置是否完整。
+- 当前模型配置或环境变量中的 Base URL、模型名和 API Key 是否完整。
+
+该测试只检查配置完整性，不会调用真实生成接口或产生费用。
 
 正式网络连通性、鉴权、模型额度和生成能力由实际生成任务验证。

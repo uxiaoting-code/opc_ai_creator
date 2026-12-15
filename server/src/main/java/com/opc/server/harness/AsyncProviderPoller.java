@@ -3,8 +3,11 @@ package com.opc.server.harness;
 import com.opc.server.ai.AiProvider;
 import com.opc.server.ai.AiProviderRouter;
 import com.opc.server.ai.AiTaskResult;
+import com.opc.server.ai.ProviderRuntimeConfig;
+import com.opc.server.entity.AiProviderConfig;
 import com.opc.server.entity.AiTask;
 import com.opc.server.entity.enums.TaskStatus;
+import com.opc.server.repository.AiProviderConfigRepository;
 import com.opc.server.repository.AiTaskRepository;
 import com.opc.server.storage.GeneratedMediaLocalizer;
 import org.slf4j.Logger;
@@ -25,17 +28,20 @@ public class AsyncProviderPoller {
     private static final Logger log = LoggerFactory.getLogger(AsyncProviderPoller.class);
 
     private final AiTaskRepository taskRepository;
+    private final AiProviderConfigRepository providerConfigRepository;
     private final AiProviderRouter providerRouter;
     private final TaskStateService stateService;
     private final HarnessProperties properties;
     private final GeneratedMediaLocalizer mediaLocalizer;
 
     public AsyncProviderPoller(AiTaskRepository taskRepository,
+                               AiProviderConfigRepository providerConfigRepository,
                                AiProviderRouter providerRouter,
                                TaskStateService stateService,
                                HarnessProperties properties,
                                GeneratedMediaLocalizer mediaLocalizer) {
         this.taskRepository = taskRepository;
+        this.providerConfigRepository = providerConfigRepository;
         this.providerRouter = providerRouter;
         this.stateService = stateService;
         this.properties = properties;
@@ -49,10 +55,17 @@ public class AsyncProviderPoller {
                 PageRequest.of(0, Math.max(1, properties.getAsyncPollBatchSize())));
         for (AiTask task : tasks) {
             try {
-                AiProvider provider = providerRouter.routeStrict(task.getProvider()).orElse(null);
-                if (provider == null) {
+                AiProviderConfig providerConfig = task.getProviderConfigId() == null
+                        ? null
+                        : providerConfigRepository
+                                .findByIdAndDeletedFalse(task.getProviderConfigId())
+                                .orElse(null);
+                AiProvider provider = providerConfig == null
+                        ? providerRouter.routeStrict(task.getProvider()).orElse(null)
+                        : providerRouter.routeByConfig(toRuntimeConfig(providerConfig));
+                if (provider == null || !provider.isAvailable()) {
                     stateService.markFailed(task.getId(),
-                            "Provider unavailable: " + task.getProvider());
+                            "Provider unavailable while polling: " + task.getProvider());
                     continue;
                 }
                 AiTaskResult result = provider.query(task.getProviderTaskId());
@@ -77,5 +90,31 @@ public class AsyncProviderPoller {
                 stateService.markFailed(task.getId(), "Provider polling failed: " + e.getMessage());
             }
         }
+    }
+
+    private ProviderRuntimeConfig toRuntimeConfig(AiProviderConfig config) {
+        return new ProviderRuntimeConfig(
+                config.getProviderImpl(),
+                config.getName(),
+                config.getModelName(),
+                config.getType(),
+                config.getBaseUrl(),
+                config.getAuthType(),
+                config.getApiKey(),
+                config.getHeaderName(),
+                config.getHeaderValue(),
+                config.getRequestMethod(),
+                config.getRequestPath(),
+                config.getRequestContentType(),
+                config.getRequestQueryJson(),
+                config.getRequestHeadersJson(),
+                config.getRequestBodyJson(),
+                config.getResponseSuccessPath(),
+                config.getResponseResultUrlPath(),
+                config.getResponseThumbPath(),
+                config.getResponseErrorPath(),
+                config.getResponseTaskIdPath(),
+                config.getTimeoutSeconds() == null ? 180 : config.getTimeoutSeconds()
+        );
     }
 }

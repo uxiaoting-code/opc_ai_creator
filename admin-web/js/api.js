@@ -2,7 +2,13 @@
 (function (global) {
   'use strict';
 
-  const DEFAULT_API_BASE = 'http://localhost:8080/api/admin';
+  const isLocalStaticDev =
+    (global.location.hostname === 'localhost' ||
+      global.location.hostname === '127.0.0.1') &&
+    global.location.port === '5500';
+  const DEFAULT_API_BASE = isLocalStaticDev
+    ? 'http://localhost:8080/api/admin'
+    : `${global.location.origin}/api/admin`;
   const apiBaseParam = new global.URLSearchParams(global.location.search).get('api');
   const API_BASE = (apiBaseParam || DEFAULT_API_BASE).replace(/\/+$/, '');
   const TOKEN_KEY = 'opc_admin_token';

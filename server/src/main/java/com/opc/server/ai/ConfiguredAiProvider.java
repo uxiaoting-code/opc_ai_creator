@@ -21,12 +21,17 @@ public class ConfiguredAiProvider implements AiProvider {
 
     @Override
     public boolean isAvailable() {
-        return delegate.isAvailable();
+        return delegate.isAvailable(config);
     }
 
     @Override
     public AiTaskResult submit(AiTaskRequest request, ProgressListener listener) {
         return delegate.submit(config, request, listener);
+    }
+
+    @Override
+    public AiTaskResult query(String providerTaskId) {
+        return delegate.query(config, providerTaskId);
     }
 
     /** 供管理端连通性测试使用。 */

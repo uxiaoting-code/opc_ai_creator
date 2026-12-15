@@ -3,6 +3,7 @@ package com.opc.server;
 import com.opc.server.ai.AiProvider;
 import com.opc.server.ai.AiProviderRouter;
 import com.opc.server.ai.ProviderNames;
+import com.opc.server.ai.ProviderRuntimeConfig;
 import com.opc.server.ai.impl.HttpApiProvider;
 import com.opc.server.ai.langchain.ChatModelFactory;
 import com.opc.server.dto.ProviderTestResponse;
@@ -19,6 +20,7 @@ import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -51,11 +53,15 @@ class AiProviderConfigServiceTest {
     void aliyunKlingVideoTestUsesRegisteredProvider() {
         AiProviderConfig config = AiProviderConfig.builder()
                 .providerImpl(ProviderNames.ALIYUN_VIDEO)
+                .baseUrl("https://example.com")
+                .modelName("kling/model")
+                .apiKey("key")
                 .build();
         when(repository.findByIdAndDeletedFalse(7L)).thenReturn(Optional.of(config));
         when(providerRouter.isStrictRealProvider(ProviderNames.ALIYUN_VIDEO)).thenReturn(true);
-        when(providerRouter.routeStrict(ProviderNames.ALIYUN_VIDEO))
-                .thenReturn(Optional.of(provider));
+        when(providerRouter.routeByConfig(any(ProviderRuntimeConfig.class)))
+                .thenReturn(provider);
+        when(provider.isAvailable()).thenReturn(true);
 
         ProviderTestResponse response = service.test(7L, null);
 
@@ -71,13 +77,14 @@ class AiProviderConfigServiceTest {
                 .build();
         when(repository.findByIdAndDeletedFalse(8L)).thenReturn(Optional.of(config));
         when(providerRouter.isStrictRealProvider(ProviderNames.ALIYUN_VIDEO)).thenReturn(true);
-        when(providerRouter.routeStrict(ProviderNames.ALIYUN_VIDEO))
-                .thenReturn(Optional.empty());
+        when(providerRouter.routeByConfig(any(ProviderRuntimeConfig.class)))
+                .thenReturn(provider);
+        when(provider.isAvailable()).thenReturn(false);
 
         ProviderTestResponse response = service.test(8L, null);
 
         assertFalse(response.success());
-        assertTrue(response.message().contains("未启用或配置不完整"));
+        assertTrue(response.message().contains("配置不完整"));
         assertTrue(response.message().contains("API Key"));
         assertFalse(response.message().contains("不支持"));
     }

@@ -146,6 +146,27 @@ flutter run -d <device-id> --dart-define=LAN_HOST=192.168.1.20
 
 后台是 HTML/CSS/JS，不是 Flutter 页面，不要创建 `lib/admin/`。
 
+### 4. Docker 一键部署（交付推荐）
+
+先安装并启动 Docker Desktop，然后执行：
+
+```powershell
+Copy-Item .env.example .env
+notepad .env
+docker compose up --build -d
+```
+
+统一访问地址：
+
+```text
+用户 App：http://localhost:8080/
+管理后台：http://localhost:8080/admin/
+健康检查：http://localhost:8080/api/health
+```
+
+容器使用 Nginx 单入口、Spring Boot 和 MySQL 8；数据库与上传文件使用命名卷持久化。
+真实 API Key 只放在未提交的 `.env` 或部署环境中。详细说明见 `docs/DOCKER.md`。
+
 ---
 
 ## 六、演示账号
@@ -175,6 +196,7 @@ flutter run -d <device-id> --dart-define=LAN_HOST=192.168.1.20
 | [docs/admin-freeze.md](docs/admin-freeze.md) | 三项共用模型冻结 + 文件归属 |
 | [docs/COMPONENTS.md](docs/COMPONENTS.md) | Flutter 组件清单 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 后端架构、Flutter 目录、双端环境切换 |
+| [docs/DOCKER.md](docs/DOCKER.md) | 容器架构、Compose 启动、MySQL 持久化和真实模型配置 |
 | [docs/DATABASE.md](docs/DATABASE.md) | C 端表结构与 Harness 设计 |
 | [docs/api.md](docs/api.md) | C 端 22 个接口契约 |
 | [docs/HANDOFF.md](docs/HANDOFF.md) | C 端交接说明与已知问题 |

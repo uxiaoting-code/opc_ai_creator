@@ -101,6 +101,16 @@ opc:
       api-key: ""
       timeout-seconds: 180
 
+    # --- 火山引擎 Seedream 图片：用于容器首次启动时初始化模型配置 ---
+    volcengine-image:
+      enabled: ${OPC_PROVIDER_VOLCENGINE_IMAGE_ENABLED:false}
+      base-url: ${OPC_PROVIDER_VOLCENGINE_IMAGE_BASE_URL:https://ark.cn-beijing.volces.com/api/v3}
+      api-key: ${OPC_PROVIDER_VOLCENGINE_IMAGE_API_KEY:}
+      model: ${OPC_PROVIDER_VOLCENGINE_IMAGE_MODEL:doubao-seedream-5-5-261028}
+      create-path: ${OPC_PROVIDER_VOLCENGINE_IMAGE_CREATE_PATH:/images/generations}
+      timeout-seconds: ${OPC_PROVIDER_VOLCENGINE_IMAGE_TIMEOUT_SECONDS:180}
+      watermark: ${OPC_PROVIDER_VOLCENGINE_IMAGE_WATERMARK:true}
+
   # --- 火山引擎视频 Provider：默认关闭，接口字段由官方合同确认后配置 ---
     volcengine-video:
       enabled: ${OPC_PROVIDER_VOLCENGINE_VIDEO_ENABLED:false}
@@ -162,7 +172,7 @@ opc:
       default-format: ${OPC_PROVIDER_VOLCENGINE_TTS_DEFAULT_FORMAT:wav}
       timeout-seconds: ${OPC_PROVIDER_VOLCENGINE_TTS_TIMEOUT_SECONDS:180}
 
-    # --- 阿里云百炼可灵视频 Provider：默认关闭 ---
+    # --- 阿里云百炼可灵视频 Provider：模型配置表优先，环境变量兜底 ---
     aliyun-video:
       enabled: ${OPC_PROVIDER_ALIYUN_VIDEO_ENABLED:false}
       workspace-id: ${OPC_PROVIDER_ALIYUN_VIDEO_WORKSPACE_ID:}
@@ -185,7 +195,7 @@ opc:
       success-statuses: ${OPC_PROVIDER_ALIYUN_VIDEO_SUCCESS_STATUSES:SUCCEEDED}
       failure-statuses: ${OPC_PROVIDER_ALIYUN_VIDEO_FAILURE_STATUSES:FAILED,CANCELED,UNKNOWN}
 
-    # --- 阿里云百炼 CosyVoice TTS Provider：默认关闭 ---
+    # --- 阿里云百炼 CosyVoice TTS Provider：模型配置表优先，环境变量兜底 ---
     aliyun-tts:
       enabled: ${OPC_PROVIDER_ALIYUN_TTS_ENABLED:false}
       workspace-id: ${OPC_PROVIDER_ALIYUN_TTS_WORKSPACE_ID:}

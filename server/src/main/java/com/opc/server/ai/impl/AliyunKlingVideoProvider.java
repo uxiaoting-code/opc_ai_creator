@@ -1,15 +1,16 @@
 package com.opc.server.ai.impl;
 
-import com.opc.server.ai.AiProvider;
 import com.opc.server.ai.AiTaskRequest;
 import com.opc.server.ai.AiTaskResult;
+import com.opc.server.ai.ConfigAwareAiProvider;
 import com.opc.server.ai.ProgressListener;
 import com.opc.server.ai.ProviderNames;
+import com.opc.server.ai.ProviderRuntimeConfig;
+import com.opc.server.ai.ProviderTestResult;
 import com.opc.server.config.AliyunKlingVideoProperties;
 import com.opc.server.storage.FileStorageService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -23,13 +24,15 @@ import java.util.Map;
 
 /** Alibaba Cloud Bailian asynchronous Kling image-to-video provider. */
 @Component
-@ConditionalOnProperty(
-        prefix = "opc.provider.aliyun-video",
-        name = "enabled",
-        havingValue = "true")
-public class AliyunKlingVideoProvider implements AiProvider {
+public class AliyunKlingVideoProvider implements ConfigAwareAiProvider {
 
     private static final Logger log = LoggerFactory.getLogger(AliyunKlingVideoProvider.class);
+
+    private record RuntimeSettings(String apiKey,
+                                   String baseUrl,
+                                   String model,
+                                   int timeoutSeconds) {
+    }
 
     private final AliyunKlingVideoProperties properties;
     private final ObjectMapper objectMapper;
@@ -51,17 +54,34 @@ public class AliyunKlingVideoProvider implements AiProvider {
     @Override
     public boolean isAvailable() {
         return properties.isEnabled()
-                && !isBlank(properties.getApiKey())
-                && !isBlank(properties.getModel())
-                && !isBlank(baseUrl())
+                && isAvailable(runtime(null));
+    }
+
+    @Override
+    public boolean isAvailable(ProviderRuntimeConfig config) {
+        return isAvailable(runtime(config));
+    }
+
+    private boolean isAvailable(RuntimeSettings runtime) {
+        return !isBlank(runtime.apiKey())
+                && !isBlank(runtime.model())
+                && !isBlank(runtime.baseUrl())
                 && !isBlank(properties.getCreatePath())
                 && !isBlank(properties.getQueryPath());
     }
 
     @Override
     public AiTaskResult submit(AiTaskRequest request, ProgressListener listener) {
+        return submit(null, request, listener);
+    }
+
+    @Override
+    public AiTaskResult submit(ProviderRuntimeConfig config,
+                               AiTaskRequest request,
+                               ProgressListener listener) {
         long start = System.currentTimeMillis();
-        if (!isAvailable()) {
+        RuntimeSettings runtime = runtime(config);
+        if (!isAvailable(runtime)) {
             return AiTaskResult.fail(
                     "Aliyun Kling video provider is not fully configured", elapsed(start));
         }
@@ -72,17 +92,17 @@ public class AliyunKlingVideoProvider implements AiProvider {
 
         try {
             listener.onProgress(5);
-            String body = objectMapper.writeValueAsString(buildSubmitBody(request));
+            String body = objectMapper.writeValueAsString(buildSubmitBody(request, runtime));
             listener.onProgress(15);
             LegacyHttpTransport.Response response = LegacyHttpTransport.send(
                     "POST",
-                    URI.create(baseUrl() + properties.getCreatePath()),
+                    URI.create(runtime.baseUrl() + properties.getCreatePath()),
                     body,
                     Map.of(
-                            "Authorization", "Bearer " + properties.getApiKey(),
+                            "Authorization", "Bearer " + runtime.apiKey(),
                             "Content-Type", "application/json",
                             "X-DashScope-Async", "enable"),
-                    Duration.ofSeconds(properties.getTimeoutSeconds()));
+                    Duration.ofSeconds(runtime.timeoutSeconds()));
             JsonNode root = parse(response.body());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 return AiTaskResult.fail(errorMessage(root, response.statusCode()), elapsed(start));
@@ -105,18 +125,28 @@ public class AliyunKlingVideoProvider implements AiProvider {
 
     @Override
     public AiTaskResult query(String providerTaskId) {
+        return query(null, providerTaskId);
+    }
+
+    @Override
+    public AiTaskResult query(ProviderRuntimeConfig config, String providerTaskId) {
         long start = System.currentTimeMillis();
         if (isBlank(providerTaskId)) {
             return AiTaskResult.fail("Aliyun Kling providerTaskId is empty");
+        }
+        RuntimeSettings runtime = runtime(config);
+        if (!isAvailable(runtime)) {
+            return AiTaskResult.fail(
+                    "Aliyun Kling video provider is not fully configured", elapsed(start));
         }
         try {
             String path = properties.getQueryPath().replace("{{providerTaskId}}", providerTaskId);
             LegacyHttpTransport.Response response = LegacyHttpTransport.send(
                     "GET",
-                    URI.create(baseUrl() + path),
+                    URI.create(runtime.baseUrl() + path),
                     null,
-                    Map.of("Authorization", "Bearer " + properties.getApiKey()),
-                    Duration.ofSeconds(properties.getTimeoutSeconds()));
+                    Map.of("Authorization", "Bearer " + runtime.apiKey()),
+                    Duration.ofSeconds(runtime.timeoutSeconds()));
             JsonNode root = parse(response.body());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 return AiTaskResult.fail(errorMessage(root, response.statusCode()), elapsed(start));
@@ -149,7 +179,23 @@ public class AliyunKlingVideoProvider implements AiProvider {
         }
     }
 
+    @Override
+    public ProviderTestResult test(ProviderRuntimeConfig config, String prompt) {
+        RuntimeSettings runtime = runtime(config);
+        if (!isAvailable(runtime)) {
+            return ProviderTestResult.fail(
+                    "阿里云可灵视频配置不完整，请填写服务地址、上游模型名和 API Key");
+        }
+        return new ProviderTestResult(
+                true, 0, 0L, null, null, null, false,
+                "阿里云可灵视频配置完整；真实请求将在正式生成任务时发送");
+    }
+
     Map<String, Object> buildSubmitBody(AiTaskRequest request) {
+        return buildSubmitBody(request, runtime(null));
+    }
+
+    private Map<String, Object> buildSubmitBody(AiTaskRequest request, RuntimeSettings runtime) {
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("prompt", safe(request.prompt()));
         if (!isBlank(request.negativePrompt())) {
@@ -162,7 +208,7 @@ public class AliyunKlingVideoProvider implements AiProvider {
         Map<String, Object> parameters = new LinkedHashMap<>();
         parameters.put("mode", normalizeMode(
                 value(request, "mode", "resolution", properties.getMode())));
-        parameters.put("duration", duration(request));
+        parameters.put("duration", duration(request, runtime.model()));
         parameters.put("audio", booleanValue(request, "audio", properties.isAudio()));
         parameters.put("watermark", booleanValue(
                 request, "watermark", properties.isWatermark()));
@@ -172,7 +218,7 @@ public class AliyunKlingVideoProvider implements AiProvider {
         }
 
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", defaultIfBlank(request.modelName(), properties.getModel()));
+        body.put("model", defaultIfBlank(request.modelName(), runtime.model()));
         body.put("input", input);
         body.put("parameters", parameters);
         return body;
@@ -244,10 +290,10 @@ public class AliyunKlingVideoProvider implements AiProvider {
         return "image/png";
     }
 
-    private int duration(AiTaskRequest request) {
+    private int duration(AiTaskRequest request, String model) {
         int duration = intValue(request, properties.getDurationSeconds(),
                 "durationSeconds", "duration");
-        int max = properties.getModel().toLowerCase().contains("v4") ? 30 : 15;
+        int max = safe(model).toLowerCase(Locale.ROOT).contains("v4") ? 30 : 15;
         return Math.max(3, Math.min(max, duration));
     }
 
@@ -333,6 +379,18 @@ public class AliyunKlingVideoProvider implements AiProvider {
         }
         return "https://" + properties.getWorkspaceId()
                 + ".cn-beijing.maas.aliyuncs.com";
+    }
+
+    private RuntimeSettings runtime(ProviderRuntimeConfig config) {
+        String apiKey = config != null && !isBlank(config.apiKey())
+                ? config.apiKey().trim() : properties.getApiKey();
+        String resolvedBaseUrl = config != null && !isBlank(config.baseUrl())
+                ? stripTrailingSlash(config.baseUrl().trim()) : baseUrl();
+        String model = config != null && !isBlank(config.modelName())
+                ? config.modelName().trim() : properties.getModel();
+        int timeout = config != null && config.timeoutSeconds() > 0
+                ? config.timeoutSeconds() : properties.getTimeoutSeconds();
+        return new RuntimeSettings(safe(apiKey), safe(resolvedBaseUrl), safe(model), timeout);
     }
 
     private JsonNode parse(String body) {

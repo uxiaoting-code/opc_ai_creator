@@ -595,20 +595,16 @@ public class HarnessService {
         AiTaskRequest request = requestFactory.build(task, skill, providerConfig);
         AiProvider provider;
         if (providerConfig != null) {
-            if (providerRouter.isStrictRealProvider(providerConfig.getProviderImpl())) {
-                provider = providerRouter.routeStrict(providerConfig.getProviderImpl()).orElse(null);
-            } else {
-                provider = providerRouter.routeByConfig(toRuntimeConfig(providerConfig));
-            }
+            provider = providerRouter.routeByConfig(toRuntimeConfig(providerConfig));
         } else {
             provider = providerRouter.routeStrict(task.getProvider()).orElse(null);
         }
-        if (provider == null) {
+        if (provider == null || !provider.isAvailable()) {
             String providerName = providerConfig == null
                     ? task.getProvider() : providerConfig.getProviderImpl();
             stateService.markFailed(taskId,
                     "Provider unavailable: " + providerName
-                            + ". Check provider configuration or use a Mock skill.");
+                            + ". Check model baseUrl/API Key/modelName or provider environment configuration.");
             return;
         }
 

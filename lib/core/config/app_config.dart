@@ -96,7 +96,7 @@ class AppConfig {
   /// 线上域名，切到 [AppEnv.production] 时生效。
   static const String productionBaseUrl = String.fromEnvironment(
     'PROD_BASE_URL',
-    defaultValue: 'https://api.opc-ai-creator.com',
+    defaultValue: '',
   );
 
   /// 当前运行环境。--dart-define=APP_ENV=webDev / androidDevice / production
@@ -132,7 +132,13 @@ class AppConfig {
   static String get host {
     switch (env) {
       case AppEnv.production:
-        return productionBaseUrl;
+        if (productionBaseUrl.isNotEmpty) {
+          return productionBaseUrl.replaceFirst(RegExp(r'/+$'), '');
+        }
+        // 容器部署时 Flutter Web、后台和 API 由同一个 Nginx 域名提供，
+        // 留空 PROD_BASE_URL 即可自动使用当前页面的 origin。
+        if (kIsWeb) return Uri.base.origin;
+        return 'http://localhost:$serverPort';
       case AppEnv.androidDevice:
         return forceLocalhost
             ? 'http://localhost:$serverPort'

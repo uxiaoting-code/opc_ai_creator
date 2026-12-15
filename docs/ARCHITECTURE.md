@@ -3,6 +3,20 @@
 > 移动应用开发课程设计 · Flutter + SpringBoot 单人全栈
 > 一套代码同时兼容 **Web（Chrome 调试）** 与 **Android（最终交付 APK）**
 
+## 容器交付拓扑
+
+```text
+浏览器 -> web/Nginx:80
+           ├── /           Flutter Web
+           ├── /admin/     admin-web
+           ├── /api/**     server:8080
+           └── /upload/**  server:8080
+server:8080 -> mysql:3306 (MySQL 8，命名卷持久化)
+```
+
+Docker 交付使用 MySQL profile，本地开发继续使用 H2。完整启动说明见
+`docs/DOCKER.md`。
+
 ---
 
 ## 一、目录结构

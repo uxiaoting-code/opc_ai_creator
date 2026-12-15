@@ -1,15 +1,16 @@
 package com.opc.server.ai.impl;
 
-import com.opc.server.ai.AiProvider;
 import com.opc.server.ai.AiTaskRequest;
 import com.opc.server.ai.AiTaskResult;
+import com.opc.server.ai.ConfigAwareAiProvider;
 import com.opc.server.ai.ProgressListener;
 import com.opc.server.ai.ProviderNames;
+import com.opc.server.ai.ProviderRuntimeConfig;
+import com.opc.server.ai.ProviderTestResult;
 import com.opc.server.config.AliyunCosyVoiceTtsProperties;
 import com.opc.server.storage.FileStorageService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -22,13 +23,15 @@ import java.util.Map;
 
 /** Alibaba Cloud Bailian CosyVoice text-to-speech provider. */
 @Component
-@ConditionalOnProperty(
-        prefix = "opc.provider.aliyun-tts",
-        name = "enabled",
-        havingValue = "true")
-public class AliyunCosyVoiceTtsProvider implements AiProvider {
+public class AliyunCosyVoiceTtsProvider implements ConfigAwareAiProvider {
 
     private static final Logger log = LoggerFactory.getLogger(AliyunCosyVoiceTtsProvider.class);
+
+    private record RuntimeSettings(String apiKey,
+                                   String baseUrl,
+                                   String model,
+                                   int timeoutSeconds) {
+    }
 
     private final AliyunCosyVoiceTtsProperties properties;
     private final ObjectMapper objectMapper;
@@ -50,16 +53,33 @@ public class AliyunCosyVoiceTtsProvider implements AiProvider {
     @Override
     public boolean isAvailable() {
         return properties.isEnabled()
-                && !isBlank(properties.getApiKey())
-                && !isBlank(properties.getModel())
-                && !isBlank(baseUrl())
+                && isAvailable(runtime(null));
+    }
+
+    @Override
+    public boolean isAvailable(ProviderRuntimeConfig config) {
+        return isAvailable(runtime(config));
+    }
+
+    private boolean isAvailable(RuntimeSettings runtime) {
+        return !isBlank(runtime.apiKey())
+                && !isBlank(runtime.model())
+                && !isBlank(runtime.baseUrl())
                 && !isBlank(properties.getCreatePath());
     }
 
     @Override
     public AiTaskResult submit(AiTaskRequest request, ProgressListener listener) {
+        return submit(null, request, listener);
+    }
+
+    @Override
+    public AiTaskResult submit(ProviderRuntimeConfig config,
+                               AiTaskRequest request,
+                               ProgressListener listener) {
         long start = System.currentTimeMillis();
-        if (!isAvailable()) {
+        RuntimeSettings runtime = runtime(config);
+        if (!isAvailable(runtime)) {
             return AiTaskResult.fail(
                     "Aliyun CosyVoice provider is not fully configured", elapsed(start));
         }
@@ -73,16 +93,17 @@ public class AliyunCosyVoiceTtsProvider implements AiProvider {
                     request, "format", properties.getFormat()));
             String voice = resolveVoice(stringParam(
                     request, "voiceCode", properties.getVoice()));
-            String body = objectMapper.writeValueAsString(buildBody(request, voice, format));
+            String body = objectMapper.writeValueAsString(
+                    buildBody(request, voice, format, runtime.model()));
             listener.onProgress(25);
             LegacyHttpTransport.Response response = LegacyHttpTransport.send(
                     "POST",
-                    URI.create(baseUrl() + properties.getCreatePath()),
+                    URI.create(runtime.baseUrl() + properties.getCreatePath()),
                     body,
                     Map.of(
-                            "Authorization", "Bearer " + properties.getApiKey(),
+                            "Authorization", "Bearer " + runtime.apiKey(),
                             "Content-Type", "application/json"),
-                    Duration.ofSeconds(properties.getTimeoutSeconds()));
+                    Duration.ofSeconds(runtime.timeoutSeconds()));
             JsonNode root = parse(response.body());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 return AiTaskResult.fail(errorMessage(root, response.statusCode()), elapsed(start));
@@ -92,7 +113,8 @@ public class AliyunCosyVoiceTtsProvider implements AiProvider {
             if (!isBlank(audioUrl)) {
                 listener.onProgress(90);
                 return AiTaskResult.ok(audioUrl, null,
-                        resultJson(request, voice, format, audioUrl, null), elapsed(start));
+                        resultJson(voice, format, runtime.model(), audioUrl, null),
+                        elapsed(start));
             }
 
             String audioBase64 = extract(root, properties.getResponseAudioBase64Path());
@@ -102,7 +124,7 @@ public class AliyunCosyVoiceTtsProvider implements AiProvider {
                         bytes, extension(format), "task_" + request.taskNo() + "_tts");
                 listener.onProgress(95);
                 return AiTaskResult.ok(storedUrl, null,
-                        resultJson(request, voice, format, storedUrl, bytes.length),
+                        resultJson(voice, format, runtime.model(), storedUrl, bytes.length),
                         elapsed(start));
             }
             return AiTaskResult.fail(
@@ -116,7 +138,10 @@ public class AliyunCosyVoiceTtsProvider implements AiProvider {
         }
     }
 
-    private Map<String, Object> buildBody(AiTaskRequest request, String voice, String format) {
+    private Map<String, Object> buildBody(AiTaskRequest request,
+                                          String voice,
+                                          String format,
+                                          String model) {
         Map<String, Object> input = new LinkedHashMap<>();
         input.put("text", request.prompt());
 
@@ -128,19 +153,19 @@ public class AliyunCosyVoiceTtsProvider implements AiProvider {
         parameters.put("volume", properties.getVolume());
 
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("model", defaultIfBlank(request.modelName(), properties.getModel()));
+        body.put("model", defaultIfBlank(request.modelName(), model));
         body.put("input", input);
         body.put("parameters", parameters);
         return body;
     }
 
-    private String resultJson(AiTaskRequest request, String voice, String format,
-                              String resultUrl, Integer byteLength) {
+    private String resultJson(String voice, String format,
+                              String model, String resultUrl, Integer byteLength) {
         try {
             Map<String, Object> meta = new LinkedHashMap<>();
             meta.put("kind", "audio");
             meta.put("provider", getName());
-            meta.put("model", defaultIfBlank(request.modelName(), properties.getModel()));
+            meta.put("model", model);
             meta.put("voice", voice);
             meta.put("format", format);
             meta.put("resultUrl", resultUrl);
@@ -224,6 +249,30 @@ public class AliyunCosyVoiceTtsProvider implements AiProvider {
                 + ".cn-beijing.maas.aliyuncs.com";
     }
 
+    @Override
+    public ProviderTestResult test(ProviderRuntimeConfig config, String prompt) {
+        RuntimeSettings runtime = runtime(config);
+        if (!isAvailable(runtime)) {
+            return ProviderTestResult.fail(
+                    "阿里云 CosyVoice 配置不完整，请填写服务地址、上游模型名和 API Key");
+        }
+        return new ProviderTestResult(
+                true, 0, 0L, null, null, null, false,
+                "阿里云 CosyVoice 配置完整；真实请求将在正式生成任务时发送");
+    }
+
+    private RuntimeSettings runtime(ProviderRuntimeConfig config) {
+        String apiKey = config != null && !isBlank(config.apiKey())
+                ? config.apiKey().trim() : properties.getApiKey();
+        String resolvedBaseUrl = config != null && !isBlank(config.baseUrl())
+                ? stripTrailingSlash(config.baseUrl().trim()) : baseUrl();
+        String model = config != null && !isBlank(config.modelName())
+                ? config.modelName().trim() : properties.getModel();
+        int timeout = config != null && config.timeoutSeconds() > 0
+                ? config.timeoutSeconds() : properties.getTimeoutSeconds();
+        return new RuntimeSettings(safe(apiKey), safe(resolvedBaseUrl), safe(model), timeout);
+    }
+
     private JsonNode parse(String body) {
         if (isBlank(body)) {
             return null;
@@ -266,5 +315,9 @@ public class AliyunCosyVoiceTtsProvider implements AiProvider {
 
     private static boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private static String safe(String value) {
+        return value == null ? "" : value;
     }
 }

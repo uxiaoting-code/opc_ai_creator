@@ -270,6 +270,10 @@
 | `stable-diffusion` | `StableDiffusionProvider` | 已有实现，接 SD WebUI |
 | `http` | **新增 `HttpApiProvider`** | **配置驱动**：读本表的请求/响应模板发 HTTP，接任何兼容服务商 |
 | openai | LangChain4j OpenAiChatModel | CHAT 类型使用；兼容 OpenAI Chat Completions 的服务均可配置 |
+| `aliyun-kling-video` | `AliyunKlingVideoProvider` | 阿里云百炼可灵图生视频；优先读取本表 baseUrl/modelName/apiKey/timeout，环境变量兜底 |
+| `aliyun-cosyvoice` | `AliyunCosyVoiceTtsProvider` | 阿里云百炼 CosyVoice TTS；优先读取本表配置，环境变量兜底 |
+| `volcengine-video` | `VolcengineVideoProvider` | 火山引擎视频；读取后端环境变量 |
+| `volcengine-tts` | `VolcengineTtsProvider` | 火山引擎 TTS；读取后端环境变量 |
 
 连通性测试响应 `data`：
 ```json

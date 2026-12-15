@@ -85,15 +85,31 @@ public class AiProviderRouter {
             return route(null);
         }
         String impl = config.providerImpl();
-        if (ProviderNames.HTTP.equalsIgnoreCase(impl)) {
-            AiProvider provider = providerMap.get(ProviderNames.HTTP);
-            if (provider instanceof ConfigAwareAiProvider aware) {
-                return new ConfiguredAiProvider(aware, config);
-            }
+        AiProvider provider = findProvider(impl);
+        if (provider instanceof ConfigAwareAiProvider aware) {
+            return new ConfiguredAiProvider(aware, config);
+        }
+        if (provider == null && ProviderNames.HTTP.equalsIgnoreCase(impl)) {
             log.warn("http 服务商未注册，降级到 {}", ProviderNames.MOCK);
             return route(ProviderNames.MOCK);
         }
         return route(impl);
+    }
+
+    private AiProvider findProvider(String name) {
+        if (name == null) {
+            return null;
+        }
+        AiProvider direct = providerMap.get(name);
+        if (direct != null) {
+            return direct;
+        }
+        for (Map.Entry<String, AiProvider> entry : providerMap.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase(name)) {
+                return entry.getValue();
+            }
+        }
+        return null;
     }
 
     /**

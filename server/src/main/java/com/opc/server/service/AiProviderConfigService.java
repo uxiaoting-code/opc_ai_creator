@@ -290,7 +290,7 @@ public class AiProviderConfigService {
             return testChat(config);
         }
         if (providerRouter.isStrictRealProvider(impl)) {
-            return testManagedProvider(impl);
+            return testManagedProvider(config);
         }
         return ProviderTestResponse.of(false, "不支持的 providerImpl：" + impl);
     }
@@ -329,17 +329,24 @@ public class AiProviderConfigService {
     /**
      * 已托管真实 Provider 的连通性检查。
      *
-     * <p>这些 Provider 的密钥和地址来自环境变量，不来自管理端表单。这里只检查
-     * Spring 是否注册了实现、开关是否开启以及关键配置是否完整，避免为了“测试”
+     * <p>阿里云 Provider 优先使用管理端保存的 baseUrl、模型名、API Key 和超时，
+     * 未填写时回退环境变量。这里只检查配置是否完整，避免为了“测试”
      * 真正提交一次可能计费的图片/视频/TTS 任务。真实网络调用由正式生成任务验证。
      */
-    private ProviderTestResponse testManagedProvider(String impl) {
+    private ProviderTestResponse testManagedProvider(AiProviderConfig config) {
+        String impl = config.getProviderImpl();
         long start = System.currentTimeMillis();
-        AiProvider provider = providerRouter.routeStrict(impl).orElse(null);
+        AiProvider provider;
+        if (ProviderNames.ALIYUN_VIDEO.equals(impl)
+                || ProviderNames.ALIYUN_TTS.equals(impl)) {
+            provider = providerRouter.routeByConfig(toRuntime(config));
+        } else {
+            provider = providerRouter.routeStrict(impl).orElse(null);
+        }
         long elapsed = System.currentTimeMillis() - start;
-        if (provider == null) {
+        if (provider == null || !provider.isAvailable()) {
             return new ProviderTestResponse(false, 0, elapsed, null,
-                    "Provider 未启用或配置不完整", null, false,
+                    "Provider 配置不完整", null, false,
                     providerTestHint(impl));
         }
         return new ProviderTestResponse(true, 0, elapsed, null, null, null, false,
@@ -349,7 +356,8 @@ public class AiProviderConfigService {
 
     private String providerTestHint(String impl) {
         String name = providerDisplayName(impl);
-        return name + " 未启用或配置不完整，请检查对应环境变量、API Key、Workspace ID 和模型名";
+        return name + " 配置不完整，请检查模型配置中的 baseUrl、API Key、模型名，"
+                + "或对应后端环境变量";
     }
 
     private String providerDisplayName(String impl) {
