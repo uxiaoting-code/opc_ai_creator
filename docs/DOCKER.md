@@ -20,7 +20,26 @@ MySQL 和 Spring Boot 不对宿主机暴露端口，只通过 Nginx 统一访问
 ## 首次启动
 
 1. 确认已安装并启动 Docker Desktop。
-2. 在项目根目录复制环境变量模板：
+2. 先用本机 Flutter 构建生产 Web 产物：
+
+```powershell
+cd E:\code_project\opc_ai_creator
+flutter pub get
+flutter build web --release `
+  --dart-define=APP_ENV=production `
+  --dart-define=PROD_BASE_URL= `
+  --dart-define=BYPASS_LOGIN=false
+```
+
+也可以执行脚本：
+
+```powershell
+.\scripts\build-web-production.ps1
+```
+
+Web 构建产物位于 `build/web`，Docker Web 镜像会把这个目录复制到 Nginx。
+
+3. 在项目根目录复制环境变量模板：
 
 ```powershell
 Copy-Item .env.example .env
@@ -43,7 +62,7 @@ OPC_PROVIDER_VOLCENGINE_IMAGE_ENABLED=false
 OPC_AI_LANGCHAIN_MODE=mock
 ```
 
-3. 构建并启动：
+4. 构建并启动：
 
 ```powershell
 docker compose up --build -d

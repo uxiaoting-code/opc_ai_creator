@@ -11,10 +11,7 @@ RUN mvn -B -DskipTests package \
 
 FROM eclipse-temurin:21-jre-jammy
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --uid 10001 --create-home opc
+RUN useradd --system --uid 10001 --create-home opc
 
 WORKDIR /app
 COPY --from=build /workspace/app.jar /app/app.jar
@@ -23,6 +20,6 @@ RUN mkdir -p /app/data/uploads && chown -R opc:opc /app
 USER opc
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=8 \
-    CMD curl -fsS http://127.0.0.1:8080/api/health >/dev/null || exit 1
+    CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080' || exit 1
 
 ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

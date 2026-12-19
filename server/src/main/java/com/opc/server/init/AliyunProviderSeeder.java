@@ -206,6 +206,12 @@ public class AliyunProviderSeeder implements ApplicationRunner {
             config.setTimeoutSeconds(timeoutSeconds);
             changed = true;
         }
+        if (changed
+                && !isBlank(config.getBaseUrl())
+                && !isBlank(config.getApiKey())
+                && !isBlank(config.getModelName())) {
+            config.setOnline(true);
+        }
         return changed;
     }
 

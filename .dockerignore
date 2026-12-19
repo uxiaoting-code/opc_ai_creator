@@ -8,7 +8,10 @@
 .claude
 android
 artifacts
-build
+# 只允许 Flutter 生产构建产物进入 Web 镜像；其余本地构建目录忽略
+build/*
+!build/web
+!build/web/**
 ios
 linux
 macos

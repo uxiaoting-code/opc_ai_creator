@@ -73,10 +73,12 @@ class AliyunProviderSeederTest {
         assertThat(video.getApiKey()).isEqualTo("env-video-key");
         assertThat(video.getModelName()).isEqualTo("kling/kling-v3-omni-video-generation");
         assertThat(video.getTimeoutSeconds()).isEqualTo(600);
+        assertThat(video.getOnline()).isTrue();
         assertThat(tts.getBaseUrl())
                 .isEqualTo("https://ws-test.cn-beijing.maas.aliyuncs.com");
         assertThat(tts.getApiKey()).isEqualTo("env-tts-key");
         assertThat(tts.getModelName()).isEqualTo("cosyvoice-v3-plus");
         assertThat(tts.getTimeoutSeconds()).isEqualTo(120);
+        assertThat(tts.getOnline()).isTrue();
     }
 }

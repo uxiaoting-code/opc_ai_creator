@@ -153,6 +153,11 @@ flutter run -d <device-id> --dart-define=LAN_HOST=192.168.1.20
 ```powershell
 Copy-Item .env.example .env
 notepad .env
+flutter pub get
+flutter build web --release `
+  --dart-define=APP_ENV=production `
+  --dart-define=PROD_BASE_URL= `
+  --dart-define=BYPASS_LOGIN=false
 docker compose up --build -d
 ```
 
