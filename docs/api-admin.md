@@ -506,6 +506,14 @@ initialize
 `mock://` 是明确标识的离线演示 Server，同样走上述 JSON-RPC 流程；真实连接失败时不得
 静默回退到 mock。
 
+默认初始化会幂等创建两个 Server：
+
+- `Mock MCP Server`：`mock://demo`，用于离线演示。
+- `DeepWiki MCP`：`https://mcp.deepwiki.com/mcp`，真实 Streamable HTTP，只开放
+  `read_wiki_structure / read_wiki_contents / ask_wiki_question` 三个公开只读工具。
+
+DeepWiki 可用 `OPC_MCP_DEEPWIKI_ENABLED=false` 关闭；自动化测试默认关闭，避免公网依赖。
+
 `McpServerResponse` 在原有字段上增加：
 
 ```json
@@ -796,5 +804,6 @@ PENDING → CANCELLED
 | 2026-10-30 | v2.1 | M4 音频 Provider 扩展：HTTP 请求模板新增 `{{voiceCode}}` `{{language}}` `{{speed}}` `{{format}}` 变量 | 后端线 |
 | 2026-10-30 | v2.0 | M3 钱包与提现：钱包汇总/流水、充值渠道与回调、提现冻结/退回、PUT /api/admin/withdrawals/{id}/status，审核通过自动入账，使用 5701～5710 错误码 | 后端线 |
 | 2026-12-19 | v2.2 | MCP 标准协议落地：Streamable HTTP / 旧 SSE / STDIO、initialize 与分页发现、真实调用、禁用校验、AI 动态工具、编排/调试真实 MCP 节点、管理端完整操作、协议版本/错误状态与详情接口 | 后端线 |
+| 2026-12-19 | v2.3 | 默认接入真实 DeepWiki MCP（Streamable HTTP），自动发现并只开放三个公开只读工具；HTTP 传输改用阻塞式实现，避开 Windows/JDK NIO 自管道兼容问题 | 后端线 |
 
 > 规则：接口一旦开工，**改字段名 = 改契约**，必须两人同时改代码 + 在这里记一行。

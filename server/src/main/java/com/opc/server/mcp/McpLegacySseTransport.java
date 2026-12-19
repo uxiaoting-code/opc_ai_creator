@@ -6,12 +6,11 @@ import tools.jackson.databind.ObjectMapper;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,11 +30,11 @@ public final class McpLegacySseTransport implements McpMessageTransport {
     private final String authType;
     private final String apiKey;
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient;
     private final ConcurrentHashMap<String, CompletableFuture<JsonNode>> pending =
             new ConcurrentHashMap<>();
     private final CompletableFuture<URI> messageEndpoint = new CompletableFuture<>();
     private final AtomicBoolean closed = new AtomicBoolean();
+    private volatile HttpURLConnection connection;
     private InputStream stream;
     private Thread readerThread;
     private volatile String protocolVersion;
@@ -49,10 +48,6 @@ public final class McpLegacySseTransport implements McpMessageTransport {
         this.authType = authType;
         this.apiKey = apiKey;
         this.objectMapper = objectMapper;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(connectTimeout)
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
         open(connectTimeout);
     }
 
@@ -103,6 +98,9 @@ public final class McpLegacySseTransport implements McpMessageTransport {
         } catch (Exception ignored) {
             // 关闭长连接即可。
         }
+        if (connection != null) {
+            connection.disconnect();
+        }
         McpProtocolException failure = new McpProtocolException("MCP SSE 连接已关闭");
         messageEndpoint.completeExceptionally(failure);
         pending.values().forEach(future -> future.completeExceptionally(failure));
@@ -114,19 +112,25 @@ public final class McpLegacySseTransport implements McpMessageTransport {
 
     private void open(Duration connectTimeout) {
         try {
-            HttpRequest.Builder builder = HttpRequest.newBuilder(sseEndpoint)
-                    .timeout(connectTimeout)
-                    .header("Accept", "text/event-stream")
-                    .GET();
-            applyAuth(builder);
-            HttpResponse<InputStream> response = httpClient.send(
-                    builder.build(), HttpResponse.BodyHandlers.ofInputStream());
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                response.body().close();
+            HttpURLConnection opened =
+                    (HttpURLConnection) sseEndpoint.toURL().openConnection();
+            opened.setRequestMethod("GET");
+            opened.setInstanceFollowRedirects(true);
+            int timeout = (int) Math.min(
+                    Math.max(1L, connectTimeout.toMillis()), Integer.MAX_VALUE);
+            opened.setConnectTimeout(Math.min(timeout, 15_000));
+            // SSE 是长连接，读超时必须关闭；连接超时仍由 connectTimeout 控制。
+            opened.setReadTimeout(0);
+            opened.setRequestProperty("Accept", "text/event-stream");
+            commonHeaders().forEach(opened::setRequestProperty);
+            int status = opened.getResponseCode();
+            if (status < 200 || status >= 300) {
+                opened.disconnect();
                 throw new McpProtocolException(
-                        "MCP SSE 握手返回 HTTP " + response.statusCode());
+                        "MCP SSE 握手返回 HTTP " + status);
             }
-            stream = response.body();
+            connection = opened;
+            stream = opened.getInputStream();
             readerThread = Thread.ofPlatform()
                     .daemon(true)
                     .name("opc-mcp-sse-reader")
@@ -220,36 +224,32 @@ public final class McpLegacySseTransport implements McpMessageTransport {
         try {
             URI target = messageEndpoint.get(2, TimeUnit.SECONDS);
             String body = objectMapper.writeValueAsString(message);
-            HttpRequest.Builder builder = HttpRequest.newBuilder(target)
-                    .timeout(timeout)
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
-            applyAuth(builder);
-            HttpResponse<Void> response = httpClient.send(
-                    builder.build(), HttpResponse.BodyHandlers.discarding());
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            Map<String, String> headers = commonHeaders();
+            headers.put("Content-Type", "application/json");
+            McpHttpTransportSupport.Response response =
+                    McpHttpTransportSupport.send(target, "POST", body, headers, timeout);
+            if (response.status() < 200 || response.status() >= 300) {
                 throw new McpProtocolException(
-                        "MCP SSE 消息 POST 返回 HTTP " + response.statusCode());
+                        "MCP SSE 消息 POST 返回 HTTP " + response.status());
             }
         } catch (McpProtocolException e) {
             throw e;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new McpProtocolException("MCP SSE POST 被中断", e);
         } catch (Exception e) {
             throw new McpProtocolException("MCP SSE POST 失败：" + safeMessage(e), e);
         }
     }
 
-    private void applyAuth(HttpRequest.Builder builder) {
+    private Map<String, String> commonHeaders() {
+        Map<String, String> headers = new LinkedHashMap<>();
         if (protocolVersion != null && !protocolVersion.isBlank()) {
-            builder.header("MCP-Protocol-Version", protocolVersion);
+            headers.put("MCP-Protocol-Version", protocolVersion);
         }
         if (apiKey != null && !apiKey.isBlank()
                 && ("API_KEY".equalsIgnoreCase(authType)
                 || "BEARER".equalsIgnoreCase(authType))) {
-            builder.header("Authorization", "Bearer " + apiKey);
+            headers.put("Authorization", "Bearer " + apiKey);
         }
+        return headers;
     }
 
     private void failAll(McpProtocolException failure) {

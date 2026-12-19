@@ -4,11 +4,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * MCP Streamable HTTP Client。
@@ -24,7 +22,6 @@ public final class McpStreamableHttpTransport implements McpMessageTransport {
     private final String authType;
     private final String apiKey;
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient;
     private volatile String sessionId;
     private volatile String protocolVersion;
 
@@ -36,17 +33,13 @@ public final class McpStreamableHttpTransport implements McpMessageTransport {
         this.authType = authType;
         this.apiKey = apiKey;
         this.objectMapper = objectMapper;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
     }
 
     @Override
     public JsonNode request(JsonNode message, Duration timeout) {
-        HttpResponse<String> response = send(message, timeout);
-        String contentType = response.headers().firstValue("Content-Type")
-                .orElse("").toLowerCase();
+        McpHttpTransportSupport.Response response = send(message, timeout);
+        String contentType = response.contentType() == null
+                ? "" : response.contentType().toLowerCase();
         try {
             JsonNode payload;
             if (contentType.contains("text/event-stream")) {
@@ -72,8 +65,8 @@ public final class McpStreamableHttpTransport implements McpMessageTransport {
 
     @Override
     public void notify(JsonNode message, Duration timeout) {
-        HttpResponse<String> response = send(message, timeout);
-        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+        McpHttpTransportSupport.Response response = send(message, timeout);
+        if (response.status() < 200 || response.status() >= 300) {
             throw httpError(response);
         }
     }
@@ -89,70 +82,62 @@ public final class McpStreamableHttpTransport implements McpMessageTransport {
             return;
         }
         try {
-            HttpRequest.Builder builder = HttpRequest.newBuilder(endpoint)
-                    .timeout(Duration.ofSeconds(2))
-                    .DELETE();
-            applyCommonHeaders(builder);
-            httpClient.send(builder.build(), HttpResponse.BodyHandlers.discarding());
+            McpHttpTransportSupport.send(
+                    endpoint, "DELETE", null, commonHeaders(), Duration.ofSeconds(2));
         } catch (Exception ignored) {
             // 服务端可能不支持 DELETE；本地连接仍需正常关闭。
         }
         sessionId = null;
     }
 
-    private HttpResponse<String> send(JsonNode message, Duration timeout) {
+    private McpHttpTransportSupport.Response send(JsonNode message, Duration timeout) {
         try {
             String body = objectMapper.writeValueAsString(message);
-            HttpRequest.Builder builder = HttpRequest.newBuilder(endpoint)
-                    .timeout(timeout)
-                    .header("Content-Type", "application/json")
-                    .header("Accept", "application/json, text/event-stream")
-                    .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
-            applyCommonHeaders(builder);
-            HttpResponse<String> response = httpClient.send(
-                    builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            Map<String, String> headers = commonHeaders();
+            headers.put("Content-Type", "application/json");
+            headers.put("Accept", "application/json, text/event-stream");
+            McpHttpTransportSupport.Response response = McpHttpTransportSupport.send(
+                    endpoint, "POST", body, headers, timeout);
             if (response.body() != null && response.body().length() > MAX_RESPONSE_CHARS) {
                 throw new McpProtocolException("MCP 响应超过大小限制");
             }
-            String returnedSession = response.headers()
-                    .firstValue("Mcp-Session-Id").orElse(null);
+            String returnedSession = response.sessionId();
             if (returnedSession != null && !returnedSession.isBlank()) {
                 sessionId = returnedSession.trim();
             }
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            if (response.status() < 200 || response.status() >= 300) {
                 throw httpError(response);
             }
             return response;
         } catch (McpProtocolException e) {
             throw e;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new McpProtocolException("MCP 请求被中断", e);
         } catch (Exception e) {
             throw new McpProtocolException("无法连接 MCP Streamable HTTP：" + safeMessage(e), e);
         }
     }
 
-    private void applyCommonHeaders(HttpRequest.Builder builder) {
+    private Map<String, String> commonHeaders() {
+        Map<String, String> headers = new LinkedHashMap<>();
         if (sessionId != null && !sessionId.isBlank()) {
-            builder.header("Mcp-Session-Id", sessionId);
+            headers.put("Mcp-Session-Id", sessionId);
         }
         if (protocolVersion != null && !protocolVersion.isBlank()) {
-            builder.header("MCP-Protocol-Version", protocolVersion);
+            headers.put("MCP-Protocol-Version", protocolVersion);
         }
         if (apiKey != null && !apiKey.isBlank()
                 && ("API_KEY".equalsIgnoreCase(authType)
                 || "BEARER".equalsIgnoreCase(authType))) {
-            builder.header("Authorization", "Bearer " + apiKey);
+            headers.put("Authorization", "Bearer " + apiKey);
         }
+        return headers;
     }
 
-    private McpProtocolException httpError(HttpResponse<String> response) {
+    private McpProtocolException httpError(McpHttpTransportSupport.Response response) {
         String body = response.body() == null ? "" : response.body().trim();
         if (body.length() > 400) {
             body = body.substring(0, 400);
         }
-        return new McpProtocolException("MCP 服务返回 HTTP " + response.statusCode()
+        return new McpProtocolException("MCP 服务返回 HTTP " + response.status()
                 + (body.isEmpty() ? "" : "：" + body));
     }
 

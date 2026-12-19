@@ -233,7 +233,9 @@ opc:
     # --- MCP Client ---
     mcp:
       connect-timeout-seconds: ${OPC_MCP_CONNECT_TIMEOUT_SECONDS:10}
-      request-timeout-seconds: ${OPC_MCP_REQUEST_TIMEOUT_SECONDS:30}
+      request-timeout-seconds: ${OPC_MCP_REQUEST_TIMEOUT_SECONDS:60}
+      deepwiki-enabled: ${OPC_MCP_DEEPWIKI_ENABLED:true}
+      deepwiki-endpoint: ${OPC_MCP_DEEPWIKI_ENDPOINT:https://mcp.deepwiki.com/mcp}
   # --- 支付回调（课设使用共享密钥模拟渠道验签）---
   payment:
     callback-secret: dev-callback-secret

@@ -12,6 +12,8 @@ public interface McpServerRepository extends JpaRepository<McpServer, Long> {
 
     Optional<McpServer> findByIdAndDeletedFalse(Long id);
 
+    Optional<McpServer> findFirstByNameAndDeletedFalseOrderByIdAsc(String name);
+
     List<McpServer> findAllByDeletedFalseOrderByIdAsc();
 
     long countByDeletedFalse();

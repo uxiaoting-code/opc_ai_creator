@@ -247,6 +247,8 @@
 - [x] MCP 工具已接入 LangChain4j 动态 ToolProvider；智能体编排/调试中的 MCP 节点执行真实远端调用并写调用日志。
 - [x] admin-web MCP 页完成注册、编辑、发现、工具启停、试调用、删除、Schema/结果查看及协议版本/错误展示。
 - [x] 新增 MCP 协议、SSE 解析、STDIO 子进程、服务层、LangChain 工具映射与节点参数测试。
+- [x] 默认接入真实 DeepWiki MCP（`https://mcp.deepwiki.com/mcp`），Seeder 自动握手/发现 3 个公开只读工具，真实调用 `read_wiki_structure` 通过。
+- [x] MCP Streamable HTTP/旧 SSE 传输改用 `HttpURLConnection`，避开当前 Windows/JDK 的 HttpClient 自管道兼容问题。
 - [ ] 完成 P0-11 最终端到端复验。
 
 ### D.1 P0 状态一致性整改（2026-11-05）

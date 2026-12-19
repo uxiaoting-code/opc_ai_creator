@@ -1,6 +1,7 @@
 {
   "list": [
     { "id": 1, "name": "Mock MCP Server", "transport": "HTTP", "endpoint": "mock://demo", "toolCount": 3, "enabledToolCount": 3, "status": "ONLINE", "protocolVersion": "2025-06-18", "lastError": null, "lastDiscoverAt": "2026-10-19T10:20:00" },
-    { "id": 2, "name": "待连接 MCP", "transport": "STDIO", "command": "[\"npx\",\"-y\",\"example-mcp\"]", "toolCount": 0, "enabledToolCount": 0, "status": "OFFLINE", "protocolVersion": null, "lastError": null, "lastDiscoverAt": null }
+    { "id": 2, "name": "待连接 MCP", "transport": "STDIO", "command": "[\"npx\",\"-y\",\"example-mcp\"]", "toolCount": 0, "enabledToolCount": 0, "status": "OFFLINE", "protocolVersion": null, "lastError": null, "lastDiscoverAt": null },
+    { "id": 3, "name": "DeepWiki MCP", "transport": "HTTP", "endpoint": "https://mcp.deepwiki.com/mcp", "toolCount": 3, "enabledToolCount": 3, "status": "ONLINE", "protocolVersion": "2025-06-18", "lastError": null, "lastDiscoverAt": "2026-12-19T21:25:39" }
   ]
 }
