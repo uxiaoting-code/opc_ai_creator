@@ -261,7 +261,7 @@
       return;
     }
     tbody.innerHTML = state.tools.map((tool) => `
-      <tr>
+      <tr class="mcp-tool-row" data-tool-id="${esc(tool.id)}" data-enabled="${tool.enabled ? '1' : '0'}">
         <td><strong>${esc(tool.displayName || tool.toolName || '-')}</strong><em>${esc(tool.toolName || '-')}</em></td>
         <td><code>${esc(tool.toolKey || '-')}</code></td>
         <td><span class="mcp-tool-desc">${esc(tool.description || '—')}</span></td>
@@ -325,16 +325,37 @@
       const result = {};
       required.forEach((name) => {
         const field = properties[name] || {};
-        if (field.type === 'integer' || field.type === 'number') result[name] = 0;
-        else if (field.type === 'boolean') result[name] = false;
-        else if (field.type === 'array') result[name] = [];
-        else if (field.type === 'object') result[name] = {};
-        else result[name] = '';
+        result[name] = sampleValue(name, field);
       });
       return JSON.stringify(result, null, 2);
     } catch (error) {
       return '{}';
     }
+  }
+
+  function sampleValue(name, field) {
+    if (field.default !== undefined) return field.default;
+    if (Array.isArray(field.examples) && field.examples.length) return field.examples[0];
+    if (Array.isArray(field.enum) && field.enum.length) return field.enum[0];
+    let type = field.type;
+    if (!type && Array.isArray(field.anyOf)) {
+      const typed = field.anyOf.find((item) => item && item.type && item.type !== 'null');
+      type = typed && typed.type;
+    }
+    if (type === 'integer' || type === 'number') return 0;
+    if (type === 'boolean') return false;
+    if (type === 'array') return [];
+    if (type === 'object') return {};
+    const key = String(name || '').toLowerCase();
+    if (key.includes('repo')) return 'modelcontextprotocol/modelcontextprotocol';
+    if (key.includes('question')) return 'How does this repository implement MCP tools?';
+    if (key.includes('query') || key.includes('search') || key.includes('keyword')) {
+      return 'MCP protocol';
+    }
+    if (key.includes('prompt') || key.includes('content') || key.includes('input')) {
+      return 'MCP 测试输入';
+    }
+    return '';
   }
 
   function openInvoke(id) {
@@ -439,12 +460,18 @@
     });
     $('#mcp-tools-table')?.addEventListener('click', (event) => {
       const button = event.target.closest('[data-tool-action]');
-      if (!button || button.disabled) return;
-      const id = Number(button.dataset.id);
-      if (button.dataset.toolAction === 'toggle') {
-        toggleTool(id, button.dataset.enabled === '1');
+      if (button) {
+        if (button.disabled) return;
+        const id = Number(button.dataset.id);
+        if (button.dataset.toolAction === 'toggle') {
+          toggleTool(id, button.dataset.enabled === '1');
+        }
+        if (button.dataset.toolAction === 'invoke') openInvoke(id);
+        return;
       }
-      if (button.dataset.toolAction === 'invoke') openInvoke(id);
+      if (event.target.closest('button, a, input, textarea, select')) return;
+      const row = event.target.closest('tr[data-tool-id]');
+      if (row && row.dataset.enabled === '1') openInvoke(Number(row.dataset.toolId));
     });
     $('#mcp-invoke-run')?.addEventListener('click', runInvoke);
   }
