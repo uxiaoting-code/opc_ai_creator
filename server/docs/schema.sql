@@ -617,6 +617,42 @@ CREATE TABLE IF NOT EXISTS `t_mcp_tool` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='MCP工具表';
 
 -- =============================================================================
+-- 20.1 外部 MCP Server：个人访问令牌与调用审计
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS `t_user_access_token` (
+  `id`            BIGINT       NOT NULL AUTO_INCREMENT,
+  `user_id`       BIGINT       NOT NULL,
+  `name`          VARCHAR(100) NOT NULL,
+  `token_prefix`  VARCHAR(32)  NOT NULL,
+  `token_hash`    VARCHAR(64)  NOT NULL,
+  `scopes`        VARCHAR(500) NOT NULL,
+  `expires_at`    DATETIME     NOT NULL,
+  `last_used_at`  DATETIME     DEFAULT NULL,
+  `revoked_at`    DATETIME     DEFAULT NULL,
+  `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_user_access_token_hash` (`token_hash`),
+  KEY `idx_user_access_token_user` (`user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='外部MCP个人访问令牌';
+
+CREATE TABLE IF NOT EXISTS `t_mcp_server_call_log` (
+  `id`          BIGINT       NOT NULL AUTO_INCREMENT,
+  `user_id`     BIGINT       NOT NULL,
+  `token_id`    BIGINT       NOT NULL,
+  `tool_name`   VARCHAR(100) NOT NULL,
+  `input_json`  VARCHAR(4000) DEFAULT NULL,
+  `success`     TINYINT      NOT NULL,
+  `elapsed_ms`  BIGINT       DEFAULT NULL,
+  `error_msg`   VARCHAR(1000) DEFAULT NULL,
+  `created_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_mcp_server_call_user` (`user_id`, `created_at`),
+  KEY `idx_mcp_server_call_token` (`token_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='外部MCP调用审计';
+
+-- =============================================================================
 --  21. t_knowledge_base 知识库表（管理端 P5，需求 3.4.1）
 -- =============================================================================
 CREATE TABLE IF NOT EXISTS `t_knowledge_base` (

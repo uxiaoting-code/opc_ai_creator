@@ -1500,3 +1500,32 @@ M1/M3/M4 实现时至少准备：
 | v1.5 | 2026-11-07 | M5 收尾：新增 `GET /api/profile/stats`，统一个人中心算力、钱包、审核数量和任务状态；补齐工作台/订单详情/我的接单的过期状态清理与演示订单 deadline 刷新口径 |
 | v1.6 | 2026-11-24 | 模型与创作线路拆分：新增 `GET /api/creation/models`，创作请求支持 `providerConfigId`，任务响应和快照记录所选模型通道 |
 | v1.7 | 2026-11-24 | 新增 `POST /api/tasks/{id}/regenerate`：基于成功任务创建新的生成任务；第三方生成结果由后端转存为本地媒体 URL |
+
+# 外部 MCP 个人访问令牌
+
+以下接口使用 App 登录令牌鉴权，只能管理当前用户自己的访问令牌：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/profile/access-tokens` | 查询创建过的令牌（只返回前缀） |
+| POST | `/api/profile/access-tokens` | 创建令牌并一次性返回明文 |
+| DELETE | `/api/profile/access-tokens/{id}` | 吊销令牌 |
+
+创建请求：
+
+```json
+{
+  "name": "我的桌面 MCP 客户端",
+  "scopes": ["orders:read", "tasks:read", "skills:read", "models:read", "works:read"],
+  "expiresInDays": 90
+}
+```
+
+创建响应中的 `token` 只返回一次，客户端应妥善保存。该令牌用于 `/mcp`，不能用于
+`/api/admin/**`，也没有任何写权限。
+
+外部 MCP 协议和工具清单见 `docs/mcp-server.md`。
+
+| 版本 | 日期 | 变更 |
+|---|---|---|
+| v1.8 | 2026-12-19 | 新增用户个人只读访问令牌（PAT）：创建、列表、吊销；用于外部 MCP Client 调用 `/mcp` |

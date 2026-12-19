@@ -181,6 +181,12 @@ class _CreatorProfilePageState extends State<CreatorProfilePage> {
                   onTap: () => context.go('/course'),
                 ),
                 _ToolTile(
+                  icon: Icons.hub_outlined,
+                  label: '开发者接入',
+                  color: AppColors.sage,
+                  onTap: () => context.push('/profile/access-tokens'),
+                ),
+                _ToolTile(
                   icon: Icons.logout_rounded,
                   label: '退出登录',
                   color: AppColors.statusFailed,

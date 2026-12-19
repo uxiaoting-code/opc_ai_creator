@@ -249,6 +249,8 @@
 - [x] 新增 MCP 协议、SSE 解析、STDIO 子进程、服务层、LangChain 工具映射与节点参数测试。
 - [x] 默认接入真实 DeepWiki MCP（`https://mcp.deepwiki.com/mcp`），Seeder 自动握手/发现 3 个公开只读工具，真实调用 `read_wiki_structure` 通过。
 - [x] MCP Streamable HTTP/旧 SSE 传输改用 `HttpURLConnection`，避开当前 Windows/JDK 的 HttpClient 自管道兼容问题。
+- [x] OPC 对外只读 MCP Server：新增 `/mcp` Streamable HTTP、PAT 令牌（只存哈希）、5 类只读 Scope、8 个用户隔离工具、限流和调用审计。
+- [x] Flutter「我的 → 开发者接入」支持创建/复制/吊销只读 PAT，页面不可执行任何写操作。
 - [ ] 完成 P0-11 最终端到端复验。
 
 ### D.1 P0 状态一致性整改（2026-11-05）

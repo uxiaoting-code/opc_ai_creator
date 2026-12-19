@@ -223,6 +223,8 @@ class ApiEndpoints {
   static const String aiChat = '/ai/chat';
   static const String aiAssistant = '/ai/assistant';
   static const String aiOptions = '/ai/options';
+  static const String accessTokens = '/profile/access-tokens';
+  static String accessToken(int id) => '/profile/access-tokens/$id';
   static const String aiWorkflowPlan = '/ai/workflows/plan';
   static String aiWorkflow(String workflowNo) => '/ai/workflows/$workflowNo';
   static String aiWorkflowConfirm(String workflowNo) =>

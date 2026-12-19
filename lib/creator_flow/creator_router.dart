@@ -10,6 +10,7 @@ import 'pages/course_center_page.dart';
 import 'pages/ai_assistant_page.dart';
 import 'pages/ai_workflow_page.dart';
 import 'pages/create_home_page.dart';
+import 'pages/creator_access_tokens_page.dart';
 import 'pages/creator_works_page.dart';
 import 'pages/creation_pages.dart';
 import 'pages/login_page.dart';
@@ -162,6 +163,10 @@ class CreatorRouter {
       GoRoute(
         path: '/ai/assistant',
         builder: (context, state) => const CreatorAiAssistantPage(),
+      ),
+      GoRoute(
+        path: '/profile/access-tokens',
+        builder: (context, state) => const CreatorAccessTokensPage(),
       ),
       GoRoute(
         path: '/workbench',
