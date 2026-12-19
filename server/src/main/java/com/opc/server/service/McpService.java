@@ -4,11 +4,16 @@ import com.opc.server.common.BizException;
 import com.opc.server.common.ErrorCode;
 import com.opc.server.dto.McpInvokeRequest;
 import com.opc.server.dto.McpInvokeResponse;
+import com.opc.server.dto.McpServerDetailResponse;
 import com.opc.server.dto.McpServerRequest;
 import com.opc.server.dto.McpServerResponse;
 import com.opc.server.dto.McpToolResponse;
 import com.opc.server.entity.McpServer;
 import com.opc.server.entity.McpTool;
+import com.opc.server.mcp.McpCallResult;
+import com.opc.server.mcp.McpConnectionManager;
+import com.opc.server.mcp.McpProtocolClient;
+import com.opc.server.mcp.McpRemoteTool;
 import com.opc.server.repository.McpServerRepository;
 import com.opc.server.repository.McpToolRepository;
 import org.slf4j.Logger;
@@ -19,63 +24,45 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
- * MCP 接入服务（需求 3.3）。
+ * MCP 接入服务。
  *
- * <p>实现「注册 → 发现 → 启用 → 映射到工具库 → 试调用」五步。
- * 真正的 MCP 全协议不在课设范围内；HTTP 传输按
- * {@code GET {endpoint}/tools} 与 {@code POST {endpoint}/invoke} 做发现与调用，
- * {@code mock://} 开头的地址返回演示工具。
+ * <p>管理端注册、发现、启停和试调用；AI 助手通过同一条客户端链路消费已启用工具。
+ * 真实 Server 失败时返回真实错误，只有显式 {@code mock://} 地址才进入演示 Server。
  */
 @Service
 public class McpService {
 
     private static final Logger log = LoggerFactory.getLogger(McpService.class);
-    private static final Set<String> TRANSPORTS = Set.of("HTTP", "SSE", "STDIO");
+    private static final Set<String> TRANSPORTS =
+            Set.of("HTTP", "STREAMABLE_HTTP", "SSE", "STDIO");
 
     private final McpServerRepository serverRepository;
     private final McpToolRepository toolRepository;
     private final ObjectMapper objectMapper;
-    private volatile HttpClient httpClient;
+    private final McpConnectionManager connectionManager;
 
     public McpService(McpServerRepository serverRepository,
                       McpToolRepository toolRepository,
-                      ObjectMapper objectMapper) {
+                      ObjectMapper objectMapper,
+                      McpConnectionManager connectionManager) {
         this.serverRepository = serverRepository;
         this.toolRepository = toolRepository;
         this.objectMapper = objectMapper;
-    }
-
-    private HttpClient httpClient() {
-        HttpClient client = httpClient;
-        if (client == null) {
-            synchronized (this) {
-                client = httpClient;
-                if (client == null) {
-                    client = HttpClient.newBuilder()
-                            .connectTimeout(Duration.ofSeconds(10))
-                            .followRedirects(HttpClient.Redirect.NORMAL)
-                            .build();
-                    httpClient = client;
-                }
-            }
-        }
-        return client;
+        this.connectionManager = connectionManager;
     }
 
     // =========================================================================
-    // 服务端
+    // Server
     // =========================================================================
 
     @Transactional(readOnly = true)
@@ -85,18 +72,27 @@ public class McpService {
                 .toList();
     }
 
+    @Transactional(readOnly = true)
+    public McpServerDetailResponse getServerDetail(Long id) {
+        return toDetail(loadServer(id));
+    }
+
     @Transactional
     public McpServerResponse createServer(McpServerRequest request) {
         String transport = requireTransport(request.transport());
+        validateConnection(transport, request.endpoint(), request.command(),
+                request.envJson(), request.authType());
         McpServer server = McpServer.builder()
                 .name(request.name().trim())
                 .transport(transport)
                 .endpoint(trimToNull(request.endpoint()))
                 .command(trimToNull(request.command()))
                 .envJson(trimToNull(request.envJson()))
-                .authType(defaultIfBlank(request.authType(), "NONE").toUpperCase())
+                .authType(normalizeAuthType(request.authType()))
                 .apiKey(trimToNull(request.apiKey()))
                 .status("OFFLINE")
+                .protocolVersion(null)
+                .lastError(null)
                 .toolCount(0)
                 .deleted(false)
                 .build();
@@ -106,65 +102,71 @@ public class McpService {
     @Transactional
     public McpServerResponse updateServer(Long id, McpServerRequest request) {
         McpServer server = loadServer(id);
+        String transport = requireTransport(request.transport());
+        validateConnection(transport, request.endpoint(), request.command(),
+                request.envJson(), request.authType());
+
+        connectionManager.invalidate(id);
         server.setName(request.name().trim());
-        server.setTransport(requireTransport(request.transport()));
+        server.setTransport(transport);
         server.setEndpoint(trimToNull(request.endpoint()));
         server.setCommand(trimToNull(request.command()));
         server.setEnvJson(trimToNull(request.envJson()));
-        server.setAuthType(defaultIfBlank(request.authType(), "NONE").toUpperCase());
+        server.setAuthType(normalizeAuthType(request.authType()));
         if (request.apiKey() != null && !request.apiKey().isBlank()
                 && !request.apiKey().startsWith("****")) {
             server.setApiKey(request.apiKey().trim());
         }
-        return toServerResponse(serverRepository.save(server));
+        server.setStatus("OFFLINE");
+        server.setProtocolVersion(null);
+        server.setLastError(null);
+        server.setLastDiscoverAt(null);
+        server.setToolCount(0);
+        McpServer saved = serverRepository.save(server);
+        retireTools(id);
+        return toServerResponse(saved);
     }
 
     @Transactional
     public void deleteServer(Long id) {
         McpServer server = loadServer(id);
+        connectionManager.invalidate(id);
         server.setDeleted(true);
         server.setStatus("OFFLINE");
         serverRepository.save(server);
-
-        for (McpTool tool : toolRepository.findByServerIdAndDeletedFalseOrderByIdAsc(id)) {
-            tool.setDeleted(true);
-            tool.setEnabled(false);
-            toolRepository.save(tool);
-        }
+        retireTools(id);
     }
 
     // =========================================================================
     // 发现 / 工具
     // =========================================================================
 
-    @Transactional
     public List<McpToolResponse> discover(Long serverId) {
         McpServer server = loadServer(serverId);
-        List<ToolDef> defs = discoverRemote(server);
+        try {
+            McpProtocolClient client = connectionManager.client(server);
+            List<McpRemoteTool> definitions = client.listTools();
+            List<McpTool> saved = syncTools(serverId, definitions);
 
-        List<McpTool> saved = new ArrayList<>();
-        for (ToolDef def : defs) {
-            McpTool tool = toolRepository
-                    .findByServerIdAndToolNameAndDeletedFalse(serverId, def.name())
-                    .orElseGet(McpTool::new);
-            tool.setServerId(serverId);
-            tool.setToolName(def.name());
-            tool.setToolKey(toolKey(serverId, def.name()));
-            tool.setDisplayName(defaultIfBlank(def.displayName(), def.name()));
-            tool.setDescription(trimToNull(def.description()));
-            tool.setInputSchema(def.inputSchema());
-            tool.setEnabled(tool.getEnabled() == null || tool.getEnabled());
-            tool.setDeleted(false);
-            saved.add(toolRepository.save(tool));
+            server.setLastDiscoverAt(LocalDateTime.now());
+            server.setToolCount(saved.size());
+            server.setProtocolVersion(client.protocolVersion());
+            server.setLastError(null);
+            server.setStatus("ONLINE");
+            serverRepository.save(server);
+
+            log.info("MCP 服务 {} 发现 {} 个工具，协议={}",
+                    server.getName(), saved.size(), client.protocolVersion());
+            return saved.stream().map(McpToolResponse::from).toList();
+        } catch (Exception error) {
+            String message = safeMessage(error);
+            server.setStatus("ERROR");
+            server.setLastError(truncate(message, 1000));
+            serverRepository.save(server);
+            connectionManager.invalidate(serverId);
+            throw new BizException(ErrorCode.MCP_DISCOVER_FAILED,
+                    "MCP 工具发现失败：" + message);
         }
-
-        server.setLastDiscoverAt(LocalDateTime.now());
-        server.setToolCount(saved.size());
-        server.setStatus("ONLINE");
-        serverRepository.save(server);
-
-        log.info("MCP 服务 {} 发现 {} 个工具", server.getName(), saved.size());
-        return saved.stream().map(McpToolResponse::from).toList();
     }
 
     @Transactional(readOnly = true)
@@ -182,154 +184,132 @@ public class McpService {
         return McpToolResponse.from(toolRepository.save(tool));
     }
 
-    @Transactional
+    /** 管理端试调用。被禁用的工具必须在发网络请求前拒绝。 */
     public McpInvokeResponse invoke(Long toolId, McpInvokeRequest request) {
-        McpTool tool = loadTool(toolId);
+        McpTool tool = loadEnabledTool(toolId);
         McpServer server = loadServer(tool.getServerId());
         Map<String, Object> params = request == null || request.params() == null
                 ? Map.of() : request.params();
+        return invokeOnServer(server, tool, params);
+    }
 
+    /** AI 助手与智能体节点共用入口，同样遵守 enabled 开关。 */
+    public McpInvokeResponse invokeForAi(Long toolId, Map<String, Object> params) {
+        McpTool tool = loadEnabledTool(toolId);
+        McpServer server = loadServer(tool.getServerId());
+        return invokeOnServer(server, tool, params == null ? Map.of() : params);
+    }
+
+    @Transactional(readOnly = true)
+    public List<McpTool> listRunnableTools() {
+        List<McpTool> result = new ArrayList<>();
+        for (McpTool tool : toolRepository.findByEnabledTrueAndDeletedFalseOrderByIdAsc()) {
+            McpServer server = serverRepository.findByIdAndDeletedFalse(tool.getServerId())
+                    .orElse(null);
+            if (server != null && "ONLINE".equalsIgnoreCase(server.getStatus())) {
+                result.add(tool);
+            }
+        }
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<McpTool> findToolByKey(String toolKey) {
+        if (toolKey == null || toolKey.isBlank()) {
+            return Optional.empty();
+        }
+        return toolRepository.findByToolKeyAndDeletedFalse(toolKey.trim());
+    }
+
+    // =========================================================================
+    // 内部执行
+    // =========================================================================
+
+    private McpInvokeResponse invokeOnServer(McpServer server, McpTool tool,
+                                             Map<String, Object> params) {
         long start = System.currentTimeMillis();
         try {
-            String result = invokeRemote(server, tool, params);
+            McpProtocolClient client = connectionManager.client(server);
+            McpCallResult result = client.callTool(tool.getToolName(), params);
             tool.setLastInvokedAt(LocalDateTime.now());
             toolRepository.save(tool);
-            return new McpInvokeResponse(true,
-                    System.currentTimeMillis() - start, result, null);
-        } catch (Exception e) {
-            log.warn("MCP 工具调用失败 {}：{}", tool.getToolKey(), e.getMessage());
-            return new McpInvokeResponse(false,
-                    System.currentTimeMillis() - start, null, e.getMessage());
+
+            // 工具返回 isError=true 说明协议连接正常，是远端工具逻辑失败。
+            server.setStatus("ONLINE");
+            server.setProtocolVersion(client.protocolVersion());
+            server.setLastError(result.success() ? null : truncate(result.errorMessage(), 1000));
+            serverRepository.save(server);
+            return new McpInvokeResponse(
+                    result.success(),
+                    System.currentTimeMillis() - start,
+                    result.content(),
+                    result.errorMessage()
+            );
+        } catch (Exception error) {
+            String message = safeMessage(error);
+            server.setStatus("ERROR");
+            server.setLastError(truncate(message, 1000));
+            serverRepository.save(server);
+            connectionManager.invalidate(server.getId());
+            log.warn("MCP 工具调用失败 {}：{}", tool.getToolKey(), message);
+            return new McpInvokeResponse(
+                    false,
+                    System.currentTimeMillis() - start,
+                    null,
+                    message
+            );
         }
     }
 
-    // =========================================================================
-    // 远程 / 演示
-    // =========================================================================
-
-    private List<ToolDef> discoverRemote(McpServer server) {
-        String endpoint = server.getEndpoint();
-        if (endpoint == null || endpoint.isBlank() || endpoint.startsWith("mock://")
-                || !"HTTP".equalsIgnoreCase(server.getTransport())) {
-            return mockTools();
+    private List<McpTool> syncTools(Long serverId, List<McpRemoteTool> definitions) {
+        List<McpTool> existing = toolRepository.findAllByServerIdOrderByIdAsc(serverId);
+        Map<String, McpTool> byName = new LinkedHashMap<>();
+        for (McpTool tool : existing) {
+            byName.put(tool.getToolName(), tool);
         }
 
-        String url = endpoint.endsWith("/tools")
-                ? endpoint
-                : endpoint.replaceAll("/$", "") + "/tools";
-        try {
-            HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
-                    .timeout(Duration.ofSeconds(10))
-                    .GET();
-            applyAuth(builder, server);
-            HttpResponse<String> response = httpClient().send(builder.build(),
-                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new BizException(ErrorCode.MCP_DISCOVER_FAILED,
-                        "MCP 服务返回 HTTP " + response.statusCode());
+        Set<String> seen = new LinkedHashSet<>();
+        List<McpTool> saved = new ArrayList<>();
+        for (McpRemoteTool def : definitions) {
+            seen.add(def.name());
+            McpTool tool = byName.get(def.name());
+            boolean wasDeleted = tool != null && Boolean.TRUE.equals(tool.getDeleted());
+            if (tool == null) {
+                tool = new McpTool();
+                tool.setServerId(serverId);
+                tool.setToolName(def.name());
+                tool.setEnabled(true);
+            } else if (wasDeleted) {
+                tool.setEnabled(true);
             }
-            JsonNode root = objectMapper.readTree(response.body());
-            JsonNode array = root.isArray() ? root : root.get("tools");
-            if (array == null || !array.isArray()) {
-                throw new BizException(ErrorCode.MCP_DISCOVER_FAILED,
-                        "响应中没有 tools 数组");
+            tool.setToolKey(toolKey(serverId, def.name()));
+            tool.setDisplayName(defaultIfBlank(def.displayName(), def.name()));
+            tool.setDescription(trimToNull(def.description()));
+            tool.setInputSchema(defaultIfBlank(def.inputSchema(), "{}"));
+            tool.setDeleted(false);
+            saved.add(toolRepository.save(tool));
+        }
+
+        for (McpTool tool : existing) {
+            if (!seen.contains(tool.getToolName())
+                    && !Boolean.TRUE.equals(tool.getDeleted())) {
+                tool.setDeleted(true);
+                tool.setEnabled(false);
+                toolRepository.save(tool);
             }
-            List<ToolDef> defs = new ArrayList<>();
-            for (JsonNode node : array) {
-                String name = node.path("name").asText();
-                if (name.isBlank()) {
-                    continue;
-                }
-                String displayName = node.has("displayName")
-                        ? node.path("displayName").asText(name)
-                        : node.path("display_name").asText(name);
-                JsonNode schema = node.has("inputSchema")
-                        ? node.get("inputSchema") : node.get("input_schema");
-                defs.add(new ToolDef(name, displayName,
-                        node.path("description").asText(""),
-                        schema == null ? "{}" : schema.toString()));
+        }
+        return saved;
+    }
+
+    private void retireTools(Long serverId) {
+        for (McpTool tool : toolRepository.findAllByServerIdOrderByIdAsc(serverId)) {
+            if (!Boolean.TRUE.equals(tool.getDeleted())) {
+                tool.setDeleted(true);
+                tool.setEnabled(false);
+                toolRepository.save(tool);
             }
-            return defs;
-        } catch (BizException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new BizException(ErrorCode.MCP_DISCOVER_FAILED,
-                    "无法连接 MCP 服务：" + e.getMessage());
         }
     }
-
-    private String invokeRemote(McpServer server, McpTool tool, Map<String, Object> params) {
-        String endpoint = server.getEndpoint();
-        if (endpoint == null || endpoint.isBlank() || endpoint.startsWith("mock://")
-                || !"HTTP".equalsIgnoreCase(server.getTransport())) {
-            return mockResult(tool.getToolName());
-        }
-
-        String url = endpoint.endsWith("/invoke")
-                ? endpoint
-                : endpoint.replaceAll("/$", "") + "/invoke";
-        try {
-            String body = objectMapper.writeValueAsString(Map.of(
-                    "tool", tool.getToolName(),
-                    "params", params
-            ));
-            HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
-                    .timeout(Duration.ofSeconds(Math.max(5, 30)))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
-            applyAuth(builder, server);
-            HttpResponse<String> response = httpClient().send(builder.build(),
-                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new BizException(ErrorCode.MCP_INVOKE_FAILED,
-                        "MCP 服务返回 HTTP " + response.statusCode());
-            }
-            return response.body();
-        } catch (BizException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new BizException(ErrorCode.MCP_INVOKE_FAILED,
-                    "调用失败：" + e.getMessage());
-        }
-    }
-
-    private void applyAuth(HttpRequest.Builder builder, McpServer server) {
-        if (server.getApiKey() == null || server.getApiKey().isBlank()) {
-            return;
-        }
-        if ("API_KEY".equalsIgnoreCase(server.getAuthType())) {
-            builder.header("Authorization", "Bearer " + server.getApiKey());
-        }
-    }
-
-    private List<ToolDef> mockTools() {
-        return List.of(
-                new ToolDef("web_search", "联网搜索", "MCP 联网搜索（演示）",
-                        "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\"}}}"),
-                new ToolDef("code_run", "代码执行", "MCP 代码执行（演示）",
-                        "{\"type\":\"object\",\"properties\":{\"code\":{\"type\":\"string\"}}}"),
-                new ToolDef("human_review", "人工审核", "MCP 人工审核（演示）",
-                        "{\"type\":\"object\",\"properties\":{\"content\":{\"type\":\"string\"}}}")
-        );
-    }
-
-    private String mockResult(String toolName) {
-        return switch (toolName) {
-            case "web_search" -> "{\"results\":[{\"title\":\"东南亚夏季家居热销榜\",\"url\":\"https://example.com\"}]}";
-            case "code_run" -> "{\"output\":\"12\"}";
-            case "human_review" -> "{\"approved\":true}";
-            default -> "{\"ok\":true}";
-        };
-    }
-
-    private String toolKey(Long serverId, String toolName) {
-        String safe = toolName.replaceAll("[^A-Za-z0-9_]", "_");
-        return "mcp_" + serverId + "_" + safe;
-    }
-
-    // =========================================================================
-    // 工具
-    // =========================================================================
 
     private McpServer loadServer(Long id) {
         return serverRepository.findByIdAndDeletedFalse(id)
@@ -341,27 +321,135 @@ public class McpService {
                 .orElseThrow(() -> new BizException(ErrorCode.MCP_TOOL_NOT_FOUND));
     }
 
+    private McpTool loadEnabledTool(Long id) {
+        McpTool tool = loadTool(id);
+        if (!Boolean.TRUE.equals(tool.getEnabled())) {
+            throw new BizException(ErrorCode.MCP_TOOL_DISABLED);
+        }
+        return tool;
+    }
+
     private McpServerResponse toServerResponse(McpServer server) {
-        long enabled = toolRepository.countByServerIdAndEnabledTrueAndDeletedFalse(server.getId());
+        long enabled = toolRepository
+                .countByServerIdAndEnabledTrueAndDeletedFalse(server.getId());
         return new McpServerResponse(
-                server.getId(), server.getName(), server.getTransport(), server.getEndpoint(),
-                server.getStatus(), server.getLastDiscoverAt(),
+                server.getId(),
+                server.getName(),
+                server.getTransport(),
+                server.getEndpoint(),
+                server.getStatus(),
+                server.getProtocolVersion(),
+                server.getLastError(),
+                server.getLastDiscoverAt(),
                 server.getToolCount() == null ? 0 : server.getToolCount(),
-                enabled, server.getCreatedAt()
+                enabled,
+                server.getCreatedAt()
+        );
+    }
+
+    private McpServerDetailResponse toDetail(McpServer server) {
+        long enabled = toolRepository
+                .countByServerIdAndEnabledTrueAndDeletedFalse(server.getId());
+        return new McpServerDetailResponse(
+                server.getId(),
+                server.getName(),
+                server.getTransport(),
+                server.getEndpoint(),
+                server.getCommand(),
+                server.getEnvJson(),
+                server.getAuthType(),
+                server.getApiKey() != null && !server.getApiKey().isBlank(),
+                server.getStatus(),
+                server.getProtocolVersion(),
+                server.getLastError(),
+                server.getLastDiscoverAt(),
+                server.getToolCount() == null ? 0 : server.getToolCount(),
+                enabled,
+                server.getCreatedAt()
         );
     }
 
     private String requireTransport(String transport) {
-        String value = defaultIfBlank(transport, "HTTP").toUpperCase();
+        String value = defaultIfBlank(transport, "HTTP").trim().toUpperCase();
         if (!TRANSPORTS.contains(value)) {
             throw new BizException(ErrorCode.MCP_TRANSPORT_UNSUPPORTED,
                     "transport 必须是 HTTP / SSE / STDIO");
         }
-        return value;
+        return "STREAMABLE_HTTP".equals(value) ? "HTTP" : value;
+    }
+
+    private void validateConnection(String transport, String endpoint, String command,
+                                    String envJson, String authType) {
+        if ("STDIO".equals(transport)) {
+            if (trimToNull(command) == null) {
+                throw new BizException(ErrorCode.MCP_SERVER_CONFIG_INVALID,
+                        "STDIO 模式必须填写 command");
+            }
+        } else {
+            String value = trimToNull(endpoint);
+            if (value == null) {
+                throw new BizException(ErrorCode.MCP_SERVER_CONFIG_INVALID,
+                        transport + " 模式必须填写 endpoint");
+            }
+            if (!value.startsWith("mock://")) {
+                try {
+                    URI uri = URI.create(value);
+                    if (uri.getHost() == null
+                            || (!"http".equalsIgnoreCase(uri.getScheme())
+                            && !"https".equalsIgnoreCase(uri.getScheme()))) {
+                        throw new IllegalArgumentException();
+                    }
+                } catch (Exception e) {
+                    throw new BizException(ErrorCode.MCP_SERVER_CONFIG_INVALID,
+                            "endpoint 必须是 http/https 地址，或 mock:// 演示地址");
+                }
+            }
+        }
+        if (envJson != null && !envJson.isBlank()) {
+            try {
+                JsonNode node = objectMapper.readTree(envJson);
+                if (!node.isObject()) {
+                    throw new IllegalArgumentException();
+                }
+            } catch (Exception e) {
+                throw new BizException(ErrorCode.MCP_SERVER_CONFIG_INVALID,
+                        "envJson 必须是 JSON 对象");
+            }
+        }
+        String auth = normalizeAuthType(authType);
+        if (!Set.of("NONE", "API_KEY", "BEARER").contains(auth)) {
+            throw new BizException(ErrorCode.MCP_SERVER_CONFIG_INVALID,
+                    "authType 只支持 NONE / API_KEY");
+        }
+    }
+
+    private static String normalizeAuthType(String value) {
+        return defaultIfBlank(value, "NONE").trim().toUpperCase();
+    }
+
+    private String toolKey(Long serverId, String toolName) {
+        String safe = toolName.replaceAll("[^A-Za-z0-9_-]", "_");
+        return "mcp_" + serverId + "_" + safe;
+    }
+
+    private static String safeMessage(Throwable error) {
+        if (error == null) {
+            return "未知错误";
+        }
+        String message = error.getMessage();
+        return message == null || message.isBlank()
+                ? error.getClass().getSimpleName() : message;
+    }
+
+    private static String truncate(String value, int max) {
+        if (value == null) {
+            return null;
+        }
+        return value.length() <= max ? value : value.substring(0, max);
     }
 
     private static String defaultIfBlank(String value, String fallback) {
-        return (value == null || value.isBlank()) ? fallback : value;
+        return value == null || value.isBlank() ? fallback : value;
     }
 
     private static String trimToNull(String value) {
@@ -370,9 +458,5 @@ public class McpService {
         }
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
-    }
-
-    private record ToolDef(String name, String displayName,
-                           String description, String inputSchema) {
     }
 }

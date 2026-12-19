@@ -10,6 +10,7 @@ import com.opc.server.entity.enums.ToolKind;
 import com.opc.server.entity.enums.ToolSource;
 import com.opc.server.repository.AiProviderConfigRepository;
 import com.opc.server.repository.KnowledgeBaseRepository;
+import com.opc.server.repository.McpServerRepository;
 import com.opc.server.repository.McpToolRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,13 +29,16 @@ public class AdminToolService {
 
     private final AiProviderConfigRepository providerRepository;
     private final McpToolRepository mcpToolRepository;
+    private final McpServerRepository mcpServerRepository;
     private final KnowledgeBaseRepository knowledgeBaseRepository;
 
     public AdminToolService(AiProviderConfigRepository providerRepository,
                             McpToolRepository mcpToolRepository,
+                            McpServerRepository mcpServerRepository,
                             KnowledgeBaseRepository knowledgeBaseRepository) {
         this.providerRepository = providerRepository;
         this.mcpToolRepository = mcpToolRepository;
+        this.mcpServerRepository = mcpServerRepository;
         this.knowledgeBaseRepository = knowledgeBaseRepository;
     }
 
@@ -66,6 +70,13 @@ public class AdminToolService {
         }
 
         for (McpTool tool : mcpToolRepository.findByEnabledTrueAndDeletedFalseOrderByIdAsc()) {
+            boolean online = mcpServerRepository
+                    .findByIdAndDeletedFalse(tool.getServerId())
+                    .map(server -> "ONLINE".equalsIgnoreCase(server.getStatus()))
+                    .orElse(false);
+            if (!online) {
+                continue;
+            }
             tools.add(new AdminToolResponse(
                     ToolSource.MCP.name(),
                     ToolSource.MCP.getLabel(),

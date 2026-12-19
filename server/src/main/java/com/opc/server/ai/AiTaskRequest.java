@@ -7,7 +7,7 @@ import java.util.Map;
 /**
  * 调用 AI 服务商的统一请求载体。
  *
- * <p><b>这是 MCP 思想里「参数解耦」的落点。</b>
+ * <p><b>这是不同生成服务商之间的参数解耦落点。</b>
  * 不同服务商的参数差异很大（Stable Diffusion 要 steps/cfgScale，
  * DALL·E 只认 size，视频模型要 duration/fps），
  * 但调用方只构造这一个对象，各 Provider 实现类在内部自己做参数翻译。

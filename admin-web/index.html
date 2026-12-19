@@ -374,21 +374,19 @@
     <!-- ===== MCP 接入 ===== -->
     <section class="page hidden" id="pg-mcp">
       <div class="toolbar">
-        <div class="tb-search"><span>🔍</span><input type="text" placeholder="搜索 MCP Server..." /></div>
+        <div class="tb-search"><span>🔍</span><input id="mcp-search" type="text" placeholder="搜索 MCP Server / Transport / 状态..." /></div>
         <span class="tb-spacer"></span>
-        <button class="btn teal">＋ 注册 MCP Server</button>
+        <button class="btn ghost" id="btn-mcp-refresh" type="button">刷新</button>
+        <button class="btn teal" id="btn-mcp-add" type="button">＋ 注册 MCP Server</button>
       </div>
       <div class="panel flat">
         <div class="table-scroll">
-        <table class="tbl">
-          <thead><tr><th>Server</th><th>Transport</th><th>工具数</th><th>状态</th><th>最近发现</th></tr></thead>
-          <tbody>
-            <tr><td><strong>web-search-mcp</strong><em>本地 MCP</em></td><td>STDIO</td><td>3</td><td><span class="bdg teal">已连接</span></td><td>10:20</td></tr>
-            <tr><td><strong>data-query-mcp</strong><em>远程 MCP</em></td><td>HTTP</td><td>2</td><td><span class="bdg gold">待发现</span></td><td>—</td></tr>
-          </tbody>
-        </table>
+          <table class="tbl" id="mcp-table">
+            <thead><tr><th>Server</th><th>Transport</th><th>工具数</th><th>状态</th><th>最近发现</th><th>操作</th></tr></thead>
+            <tbody><tr><td colspan="6" class="empty-cell">正在加载 MCP Server…</td></tr></tbody>
+          </table>
         </div>
-        <div class="pager"><span>页面骨架已就绪 · 接口接入后支持发现/启用/试调用</span></div>
+        <div class="pager"><span id="mcp-summary">支持标准 MCP 协议发现、启停和试调用</span></div>
       </div>
     </section>
 
@@ -814,6 +812,98 @@
       <div class="material-tree-empty">正在加载版本…</div>
     </div>
     <div class="dlg-foot"><button class="btn ghost" data-close="modal-material-versions">关闭</button></div>
+  </div>
+</div>
+
+<!-- ===== MCP Server 编辑弹窗 ===== -->
+<div class="mask hidden" id="modal-mcp-server">
+  <div class="dlg wide">
+    <div class="dlg-head">
+      <div>
+        <strong id="mcp-dialog-title">注册 MCP Server</strong>
+        <em class="provider-dialog-sub" id="mcp-dialog-subtitle">配置标准 MCP 连接，保存后自动发现工具</em>
+      </div>
+      <button class="dlg-x" data-close="modal-mcp-server" type="button">✕</button>
+    </div>
+    <label class="f-label">服务名称 *</label>
+    <input class="f-input" id="mcp-form-name" type="text" maxlength="100" placeholder="如：品牌知识库 MCP" />
+    <label class="f-label">传输方式 *</label>
+    <select class="f-input" id="mcp-form-transport">
+      <option value="HTTP">HTTP · 标准 Streamable HTTP</option>
+      <option value="SSE">SSE · 旧版 HTTP+SSE 兼容</option>
+      <option value="STDIO">STDIO · 本地子进程</option>
+    </select>
+    <div id="mcp-http-fields">
+      <label class="f-label">MCP Endpoint *</label>
+      <input class="f-input" id="mcp-form-endpoint" type="text" maxlength="255" placeholder="https://example.com/mcp 或 mock://demo" />
+    </div>
+    <div id="mcp-stdio-fields" class="hidden">
+      <label class="f-label">启动命令 *</label>
+      <textarea class="f-textarea provider-code" id="mcp-form-command" maxlength="500" placeholder='["npx","-y","@modelcontextprotocol/server-filesystem","D:\\data"]'></textarea>
+      <label class="f-label">环境变量 JSON（可选）</label>
+      <textarea class="f-textarea provider-code" id="mcp-form-env" maxlength="2000" placeholder='{"API_KEY":"..."}'></textarea>
+    </div>
+    <div class="dlg-2col">
+      <div>
+        <label class="f-label">鉴权方式</label>
+        <select class="f-input" id="mcp-form-auth-type">
+          <option value="NONE">无需鉴权</option>
+          <option value="API_KEY">API Key · Bearer</option>
+        </select>
+      </div>
+      <div id="mcp-api-key-field" class="hidden">
+        <label class="f-label">API Key</label>
+        <input class="f-input" id="mcp-form-api-key" type="password" autocomplete="new-password" placeholder="编辑时留空表示不修改" />
+      </div>
+    </div>
+    <div class="provider-pane-hint" id="mcp-form-hint">HTTP 使用标准 Streamable HTTP，地址就是 MCP Server 入口，后端不会拼接 /tools 或 /invoke。</div>
+    <div class="dlg-foot">
+      <button class="btn ghost" data-close="modal-mcp-server" type="button">取消</button>
+      <button class="btn teal" id="mcp-form-save" type="button">保存并发现</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== MCP 工具列表弹窗 ===== -->
+<div class="mask hidden" id="modal-mcp-tools">
+  <div class="dlg wide">
+    <div class="dlg-head">
+      <div>
+        <strong id="mcp-tools-title">MCP 工具</strong>
+        <em class="provider-dialog-sub" id="mcp-tools-subtitle">启用的工具才会进入 AI 助手和统一工具库</em>
+      </div>
+      <button class="dlg-x" data-close="modal-mcp-tools" type="button">✕</button>
+    </div>
+    <div class="mcp-modal-actions">
+      <button class="btn ghost" id="mcp-tools-refresh" type="button">刷新工具</button>
+      <button class="btn teal" id="mcp-tools-discover" type="button">重新发现</button>
+    </div>
+    <div class="table-scroll mcp-tools-scroll">
+      <table class="tbl" id="mcp-tools-table">
+        <thead><tr><th>工具</th><th>toolKey</th><th>说明</th><th>状态</th><th>最近调用</th><th>操作</th></tr></thead>
+        <tbody><tr><td colspan="6" class="empty-cell">正在加载工具…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- ===== MCP 试调用弹窗 ===== -->
+<div class="mask hidden" id="modal-mcp-invoke">
+  <div class="dlg wide">
+    <div class="dlg-head">
+      <strong id="mcp-invoke-title">试调用 MCP 工具</strong>
+      <button class="dlg-x" data-close="modal-mcp-invoke" type="button">✕</button>
+    </div>
+    <label class="f-label">参数 JSON</label>
+    <textarea class="f-textarea provider-code" id="mcp-invoke-params" maxlength="12000" placeholder='{"query":"东南亚夏季家居趋势"}'></textarea>
+    <label class="f-label">输入 Schema（只读）</label>
+    <pre class="mcp-result mcp-schema" id="mcp-invoke-schema">{}</pre>
+    <label class="f-label">调用结果</label>
+    <pre class="mcp-result" id="mcp-invoke-result">尚未调用</pre>
+    <div class="dlg-foot">
+      <button class="btn ghost" data-close="modal-mcp-invoke" type="button">关闭</button>
+      <button class="btn teal" id="mcp-invoke-run" type="button">测试调用</button>
+    </div>
   </div>
 </div>
 

@@ -230,6 +230,10 @@ opc:
       memory-window: ${OPC_AI_LANGCHAIN_MEMORY_WINDOW:12}
       # 真实模型未配置时是否退回 mock。生产环境建议改为 false。
       mock-fallback-enabled: ${OPC_AI_LANGCHAIN_MOCK_FALLBACK_ENABLED:true}
+    # --- MCP Client ---
+    mcp:
+      connect-timeout-seconds: ${OPC_MCP_CONNECT_TIMEOUT_SECONDS:10}
+      request-timeout-seconds: ${OPC_MCP_REQUEST_TIMEOUT_SECONDS:30}
   # --- 支付回调（课设使用共享密钥模拟渠道验签）---
   payment:
     callback-secret: dev-callback-secret

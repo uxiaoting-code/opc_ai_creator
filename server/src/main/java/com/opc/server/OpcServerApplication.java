@@ -11,7 +11,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  * <p>模块划分：
  * <ul>
  *   <li>{@code harness}   —— 任务调度系统：排队 → 生成中 → 成功/失败，支持重试</li>
- *   <li>{@code ai}        —— AI 服务商抽象（MCP 思想），Mock 实现 + 真实服务商接入位</li>
+ *   <li>{@code ai}        —— AI 服务商抽象，Mock 实现 + 真实服务商接入位</li>
  *   <li>{@code entity/repository/service/controller} —— 标准分层</li>
  *   <li>{@code common}    —— 统一响应体、全局异常、错误码</li>
  * </ul>

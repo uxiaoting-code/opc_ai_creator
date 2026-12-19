@@ -20,6 +20,7 @@ import com.opc.server.entity.enums.AgentCategory;
 import com.opc.server.entity.enums.AgentStatus;
 import com.opc.server.entity.enums.ToolKind;
 import com.opc.server.entity.enums.ToolSource;
+import com.opc.server.mcp.McpNodeExecutor;
 import com.opc.server.repository.AgentNodeRepository;
 import com.opc.server.repository.AgentRepository;
 import com.opc.server.repository.AgentVersionRepository;
@@ -68,17 +69,20 @@ public class AgentService {
     private final AgentNodeRepository nodeRepository;
     private final AgentVersionRepository versionRepository;
     private final AiProviderConfigRepository providerRepository;
+    private final McpNodeExecutor mcpNodeExecutor;
     private final ObjectMapper objectMapper;
 
     public AgentService(AgentRepository agentRepository,
                         AgentNodeRepository nodeRepository,
                         AgentVersionRepository versionRepository,
                         AiProviderConfigRepository providerRepository,
+                        McpNodeExecutor mcpNodeExecutor,
                         ObjectMapper objectMapper) {
         this.agentRepository = agentRepository;
         this.nodeRepository = nodeRepository;
         this.versionRepository = versionRepository;
         this.providerRepository = providerRepository;
+        this.mcpNodeExecutor = mcpNodeExecutor;
         this.objectMapper = objectMapper;
     }
 
@@ -375,10 +379,10 @@ public class AgentService {
     }
 
     // =========================================================================
-    // 预览（P2 先模拟执行轨迹，不扣真实算力）
+    // 预览（其他节点模拟；MCP 节点执行真实远端工具，不扣真实算力）
     // =========================================================================
 
-    @Transactional(readOnly = true)
+    @Transactional
     public AgentPreviewResponse preview(Long id, AgentPreviewRequest request) {
         Agent agent = loadAgent(id);
         List<AgentNode> nodes = nodesOf(id).stream()
@@ -396,15 +400,31 @@ public class AgentService {
         for (int i = 0; i < nodes.size(); i++) {
             AgentNode node = nodes.get(i);
             String kind = resolveKind(node.getToolSource(), node.getToolKey());
-            long elapsedMs = 180L + i * 120L;
-            BigDecimal credits = BigDecimal.valueOf(0.8 + i * 0.2);
-            String output = previewOutput(kind, input);
+            boolean success = true;
+            long elapsedMs;
+            BigDecimal credits;
+            String output;
+            String errorMessage = null;
+            if (ToolSource.MCP.name().equalsIgnoreCase(node.getToolSource())) {
+                McpNodeExecutor.Execution execution = mcpNodeExecutor.execute(
+                        node.getToolRefId(), node.getToolKey(),
+                        node.getParamsJson(), input);
+                success = execution.success();
+                elapsedMs = execution.elapsedMs();
+                credits = BigDecimal.ZERO;
+                output = execution.output();
+                errorMessage = execution.errorMessage();
+            } else {
+                elapsedMs = 180L + i * 120L;
+                credits = BigDecimal.valueOf(0.8 + i * 0.2);
+                output = previewOutput(kind, input);
+            }
             steps.add(new AgentPreviewResponse.Step(
                     node.getId(), node.getNodeKey(), node.getName(), kind,
-                    true, elapsedMs, credits, input, output, null));
+                    success, elapsedMs, credits, input, output, errorMessage));
             totalElapsedMs += elapsedMs;
             totalCredits = totalCredits.add(credits);
-            lastOutput = output;
+            lastOutput = success ? output : errorMessage;
         }
 
         if (lastOutput == null) {
@@ -412,7 +432,8 @@ public class AgentService {
         }
         return new AgentPreviewResponse(
                 "s-" + System.currentTimeMillis(), totalElapsedMs, totalCredits,
-                !steps.isEmpty(), lastOutput, steps);
+                !steps.isEmpty() && steps.stream().allMatch(AgentPreviewResponse.Step::success),
+                lastOutput, steps);
     }
 
     // =========================================================================

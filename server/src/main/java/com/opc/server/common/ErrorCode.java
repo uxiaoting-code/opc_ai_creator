@@ -92,6 +92,8 @@ public enum ErrorCode {
     MCP_DISCOVER_FAILED(6203, "MCP 工具发现失败"),
     MCP_INVOKE_FAILED(6204, "MCP 工具调用失败"),
     MCP_TRANSPORT_UNSUPPORTED(6205, "暂不支持的 MCP 传输方式"),
+    MCP_TOOL_DISABLED(6206, "MCP 工具已禁用"),
+    MCP_SERVER_CONFIG_INVALID(6207, "MCP Server 连接配置不完整"),
 
     // --- 管理端：知识库（6400-6499，前端线/知识库模块）---
     KB_NOT_FOUND(6401, "知识库不存在"),

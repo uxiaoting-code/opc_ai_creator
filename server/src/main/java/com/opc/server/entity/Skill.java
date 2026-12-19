@@ -21,8 +21,8 @@ import java.math.BigDecimal;
  * <b>它是「多线路」需求的载体</b>：新增一条线路只需往表里插一行，
  * 前后端都不用改代码、不用重新打包。
  *
- * <p>其中 {@code provider} 字段是 MCP 思想的关键 —— 它决定这个线路
- * 由哪个 {@code AiProvider} 实现类执行，见 {@code AiProviderRouter}。
+ * <p>其中 {@code provider} 字段决定旧版兼容链路由哪个 {@code AiProvider}
+ * 实现类执行，见 {@code AiProviderRouter}；新任务可另外绑定模型配置。
  */
 @Entity
 @Table(name = "t_skill")
@@ -62,7 +62,7 @@ public class Skill extends BaseEntity {
     private String scene;
 
     // -----------------------------------------------------------------------
-    // 以下为 MCP 思想的「能力描述」部分：服务商 + 模型 + 推理参数
+    // 以下为旧版兼容的默认执行信息：服务商 + 模型 + 推理参数
     // -----------------------------------------------------------------------
 
     /** AI 服务商标识，对应 AiProvider 实现类的 name，如 {@code mock} */

@@ -8,6 +8,8 @@ public record McpServerResponse(
         String transport,
         String endpoint,
         String status,
+        String protocolVersion,
+        String lastError,
         LocalDateTime lastDiscoverAt,
         int toolCount,
         long enabledToolCount,

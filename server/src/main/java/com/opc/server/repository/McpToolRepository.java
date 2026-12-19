@@ -14,7 +14,13 @@ public interface McpToolRepository extends JpaRepository<McpTool, Long> {
 
     Optional<McpTool> findByServerIdAndToolNameAndDeletedFalse(Long serverId, String toolName);
 
+    Optional<McpTool> findByServerIdAndToolName(Long serverId, String toolName);
+
+    Optional<McpTool> findByToolKeyAndDeletedFalse(String toolKey);
+
     List<McpTool> findByServerIdAndDeletedFalseOrderByIdAsc(Long serverId);
+
+    List<McpTool> findAllByServerIdOrderByIdAsc(Long serverId);
 
     List<McpTool> findByEnabledTrueAndDeletedFalseOrderByIdAsc();
 

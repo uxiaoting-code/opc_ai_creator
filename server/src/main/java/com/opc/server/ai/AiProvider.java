@@ -1,10 +1,10 @@
 package com.opc.server.ai;
 
 /**
- * AI 服务商抽象接口 —— <b>本项目 MCP 思想的核心。</b>
+ * AI 服务商抽象接口 —— 媒体生成执行引擎的统一适配层。
  *
- * <p>完整的 MCP（Model Context Protocol）协议不在课设范围内，
- * 但它的架构价值在这里被完整保留：<b>把「调用哪个模型」从业务代码里抽出来</b>。
+ * <p>它解决的是<b>把「调用哪个模型」从业务代码里抽出来</b>；
+ * 模型上下文工具调用由独立的 {@code com.opc.server.mcp} 标准 MCP Client 负责。
  *
  * <h3>三个解耦点</h3>
  * <ol>

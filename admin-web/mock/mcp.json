@@ -1,6 +1,6 @@
 {
   "list": [
-    { "id": 1, "name": "web-search-mcp", "transport": "STDIO", "toolCount": 3, "enabledToolCount": 2, "status": "CONNECTED", "lastDiscoverAt": "2026-10-19T10:20:00" },
-    { "id": 2, "name": "data-query-mcp", "transport": "HTTP", "toolCount": 2, "enabledToolCount": 0, "status": "PENDING", "lastDiscoverAt": null }
+    { "id": 1, "name": "Mock MCP Server", "transport": "HTTP", "endpoint": "mock://demo", "toolCount": 3, "enabledToolCount": 3, "status": "ONLINE", "protocolVersion": "2025-06-18", "lastError": null, "lastDiscoverAt": "2026-10-19T10:20:00" },
+    { "id": 2, "name": "待连接 MCP", "transport": "STDIO", "command": "[\"npx\",\"-y\",\"example-mcp\"]", "toolCount": 0, "enabledToolCount": 0, "status": "OFFLINE", "protocolVersion": null, "lastError": null, "lastDiscoverAt": null }
   ]
 }

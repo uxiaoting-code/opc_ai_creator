@@ -463,7 +463,8 @@
 ---
 ## ⑨ MCP 接入 `pg-mcp` —— 需求 3.3（原型没画，新页）★后端线
 
-需求 3.3 的五步 → 五个接口：
+后端作为 MCP Client，按 MCP JSON-RPC 协议连接外部 MCP Server，而不是调用自定义的
+`/tools`、`/invoke` HTTP 接口。需求 3.3 的五步 → 五个接口：
 
 | 需求步骤 | 接口 |
 |---|---|
@@ -478,7 +479,48 @@
 | GET | `/api/admin/mcp/servers?page&pageSize` | 列表（含 `toolCount` / `enabledToolCount` / `lastDiscoverAt` / `status`） |
 | PUT | `/api/admin/mcp/servers/{id}` | 编辑连接信息 |
 | DELETE | `/api/admin/mcp/servers/{id}` | 删除（连带禁用其工具） |
+| GET | `/api/admin/mcp/servers/{id}` | 服务器详情，供管理端编辑连接信息；不返回明文 API Key |
 | GET | `/api/admin/mcp/servers/{id}/tools` | 工具列表，含 `inputSchema`（JSON 字符串，原样透传别解析） |
+
+### 传输与协议口径
+
+| `transport` | 含义 | 连接字段 |
+|---|---|---|
+| `HTTP` | 标准 MCP Streamable HTTP（支持 JSON 或 SSE 响应、`Mcp-Session-Id`） | `endpoint` |
+| `SSE` | 旧版 MCP HTTP+SSE 兼容传输 | `endpoint` |
+| `STDIO` | 本地 MCP 子进程，使用逐行 JSON-RPC | `command`、`envJson` |
+
+`HTTP`/`SSE` 的 `endpoint` 是 MCP Server 入口地址，后端不会自动拼接 `/tools` 或
+`/invoke`。`STDIO.command` 推荐使用 JSON 字符串数组保存可执行文件和参数，以避开不同
+操作系统的 shell 引号差异；也兼容普通命令行字符串。
+
+实现必须完成标准握手与方法调用：
+
+```text
+initialize
+→ notifications/initialized
+→ tools/list（支持 cursor 分页）
+→ tools/call
+```
+
+`mock://` 是明确标识的离线演示 Server，同样走上述 JSON-RPC 流程；真实连接失败时不得
+静默回退到 mock。
+
+`McpServerResponse` 在原有字段上增加：
+
+```json
+{
+  "protocolVersion": "2025-06-18",
+  "lastError": null
+}
+```
+
+`status` 统一为 `ONLINE / OFFLINE / ERROR`。连接或发现失败时 `status=ERROR` 并写入
+`lastError`；成功发现后写入协商出的 `protocolVersion` 并清空错误。
+
+服务器详情 `GET /api/admin/mcp/servers/{id}` 返回同一组状态字段，并额外返回
+`command`、`envJson`、`authType`、`apiKeyConfigured`，不返回明文 `apiKey`。
+编辑时 `apiKey` 留空表示保持原值。
 
 `McpToolResponse`：
 ```json
@@ -491,6 +533,25 @@
 ```
 
 > 冻结：`toolKey` 生成规则 = `mcp_{serverId}_{toolName}`。工作台节点引用它时 `toolSource = 'MCP'` + `toolRefId = mcpTool.id`。
+
+工具发现会做增量同步：远端仍存在的工具按名称更新描述与 Schema；远端已消失的工具自动
+禁用并逻辑删除。禁用工具不出现在统一工具库，也不能被管理端试调用或 AI 助手调用。
+
+`POST /api/admin/mcp/tools/{id}/invoke` 返回的 `success=false` 表示远端 MCP 工具返回
+`isError=true` 或调用失败，`errorMessage` 给出错误原因；工具被禁用时返回业务错误
+`6206`，而不是伪造成功结果。
+
+### 智能体编排中的 MCP 节点
+
+编排节点的 `toolSource='MCP'` 时，`toolRefId` 指向 `t_mcp_tool.id`。预览、单节点调试、
+全链路调试和回归执行都会调用真实 MCP 工具，不再返回固定文案；调试调用不扣用户算力。
+节点参数 JSON 直接作为 MCP `arguments`：
+
+- `paramsJson` 为空时发送 `{"input":"当前测试输入"}`。
+- 字符串里的 `{{input}}` 会替换为当前测试输入。
+- 例如 `{"query":"{{input}}","limit":3}`。
+
+工具未启用、Server 异常或远端返回 `isError=true` 时，对应轨迹步骤记为失败并记录真实错误。
 
 ---
 
@@ -734,5 +795,6 @@ PENDING → CANCELLED
 | 2026-10-30 | v1.9 | M2 用户订单作品审核：`PUT /api/admin/submissions/{id}/review`，审核状态回写 submission/acceptance，并使用 5601～5607 错误码 | 后端线 |
 | 2026-10-30 | v2.1 | M4 音频 Provider 扩展：HTTP 请求模板新增 `{{voiceCode}}` `{{language}}` `{{speed}}` `{{format}}` 变量 | 后端线 |
 | 2026-10-30 | v2.0 | M3 钱包与提现：钱包汇总/流水、充值渠道与回调、提现冻结/退回、PUT /api/admin/withdrawals/{id}/status，审核通过自动入账，使用 5701～5710 错误码 | 后端线 |
+| 2026-12-19 | v2.2 | MCP 标准协议落地：Streamable HTTP / 旧 SSE / STDIO、initialize 与分页发现、真实调用、禁用校验、AI 动态工具、编排/调试真实 MCP 节点、管理端完整操作、协议版本/错误状态与详情接口 | 后端线 |
 
 > 规则：接口一旦开工，**改字段名 = 改契约**，必须两人同时改代码 + 在这里记一行。

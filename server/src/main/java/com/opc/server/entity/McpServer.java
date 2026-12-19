@@ -46,10 +46,18 @@ public class McpServer extends BaseEntity {
     @Column(name = "api_key", length = 255)
     private String apiKey;
 
-    /** ONLINE / OFFLINE */
+    /** ONLINE / OFFLINE / ERROR */
     @Column(name = "status", nullable = false, length = 20)
     @Builder.Default
     private String status = "OFFLINE";
+
+    /** 最近一次 initialize 协商出的 MCP 协议版本。 */
+    @Column(name = "protocol_version", length = 40)
+    private String protocolVersion;
+
+    /** 最近一次连接/发现/调用错误，供管理端定位。 */
+    @Column(name = "last_error", length = 1000)
+    private String lastError;
 
     @Column(name = "last_discover_at")
     private LocalDateTime lastDiscoverAt;

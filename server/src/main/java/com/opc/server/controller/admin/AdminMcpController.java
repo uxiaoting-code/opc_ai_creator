@@ -4,6 +4,7 @@ import com.opc.server.common.Result;
 import com.opc.server.dto.McpEnableRequest;
 import com.opc.server.dto.McpInvokeRequest;
 import com.opc.server.dto.McpInvokeResponse;
+import com.opc.server.dto.McpServerDetailResponse;
 import com.opc.server.dto.McpServerRequest;
 import com.opc.server.dto.McpServerResponse;
 import com.opc.server.dto.McpToolResponse;
@@ -40,6 +41,11 @@ public class AdminMcpController {
     @PostMapping("/servers")
     public Result<McpServerResponse> create(@Valid @RequestBody McpServerRequest request) {
         return Result.success(mcpService.createServer(request));
+    }
+
+    @GetMapping("/servers/{id}")
+    public Result<McpServerDetailResponse> detail(@PathVariable Long id) {
+        return Result.success(mcpService.getServerDetail(id));
     }
 
     @PutMapping("/servers/{id}")

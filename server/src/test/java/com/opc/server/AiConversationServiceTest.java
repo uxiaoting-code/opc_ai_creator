@@ -17,6 +17,7 @@ import com.opc.server.repository.AiTaskRepository;
 import com.opc.server.repository.AiToolCallLogRepository;
 import com.opc.server.repository.SkillRepository;
 import com.opc.server.service.AiConversationService;
+import com.opc.server.service.McpService;
 import com.opc.server.service.OrderService;
 import com.opc.server.service.WalletService;
 import com.opc.server.service.WorkService;
@@ -70,7 +71,7 @@ class AiConversationServiceTest {
                 messageRepository, mock(OrderService.class), mock(WalletService.class),
                 mock(WorkService.class), mock(AiProviderConfigRepository.class),
                 mock(SkillRepository.class), mock(AiTaskRepository.class),
-                mock(AiToolCallLogRepository.class), objectMapper);
+                mock(AiToolCallLogRepository.class), mock(McpService.class), objectMapper);
     }
 
     @Test

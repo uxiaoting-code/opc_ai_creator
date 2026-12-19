@@ -21,6 +21,7 @@ import com.opc.server.entity.CallLog;
 import com.opc.server.entity.RegressionCase;
 import com.opc.server.entity.enums.ToolKind;
 import com.opc.server.entity.enums.ToolSource;
+import com.opc.server.mcp.McpNodeExecutor;
 import com.opc.server.repository.AgentNodeRepository;
 import com.opc.server.repository.AgentRepository;
 import com.opc.server.repository.AgentVersionRepository;
@@ -41,7 +42,8 @@ import java.util.List;
 /**
  * 管理端调试面板服务（需求 3.2）。
  *
- * <p>P3 的执行是「模拟轨迹」：不扣真实算力、不调用真实模型；
+ * <p>P3 的普通节点是「模拟轨迹」：不扣真实算力、不调用真实模型；
+ * 标记为 MCP 的节点会执行真实远端工具调用；
  * 但每次调试都会落 {@code t_call_log}，供「日志追踪」查询。
  */
 @Service
@@ -52,6 +54,7 @@ public class DebugService {
     private final AgentVersionRepository versionRepository;
     private final CallLogRepository logRepository;
     private final RegressionCaseRepository caseRepository;
+    private final McpNodeExecutor mcpNodeExecutor;
     private final ObjectMapper objectMapper;
 
     public DebugService(AgentRepository agentRepository,
@@ -59,12 +62,14 @@ public class DebugService {
                         AgentVersionRepository versionRepository,
                         CallLogRepository logRepository,
                         RegressionCaseRepository caseRepository,
+                        McpNodeExecutor mcpNodeExecutor,
                         ObjectMapper objectMapper) {
         this.agentRepository = agentRepository;
         this.nodeRepository = nodeRepository;
         this.versionRepository = versionRepository;
         this.logRepository = logRepository;
         this.caseRepository = caseRepository;
+        this.mcpNodeExecutor = mcpNodeExecutor;
         this.objectMapper = objectMapper;
     }
 
@@ -232,22 +237,38 @@ public class DebugService {
         for (int i = 0; i < nodes.size(); i++) {
             NodeView node = nodes.get(i);
             String kind = resolveKind(node.toolSource(), node.toolKey());
-            long elapsedMs = 180L + i * 120L;
-            BigDecimal credits = BigDecimal.valueOf(0.8 + i * 0.2);
-            String output = previewOutput(kind, actualInput);
+            boolean success = true;
+            long elapsedMs;
+            BigDecimal credits;
+            String output;
+            String errorMessage = null;
+            if (ToolSource.MCP.name().equalsIgnoreCase(node.toolSource())) {
+                McpNodeExecutor.Execution execution = mcpNodeExecutor.execute(
+                        node.toolRefId(), node.toolKey(), node.paramsJson(), actualInput);
+                success = execution.success();
+                elapsedMs = execution.elapsedMs();
+                credits = BigDecimal.ZERO;
+                output = execution.output();
+                errorMessage = execution.errorMessage();
+            } else {
+                elapsedMs = 180L + i * 120L;
+                credits = BigDecimal.valueOf(0.8 + i * 0.2);
+                output = previewOutput(kind, actualInput);
+            }
             steps.add(new AgentPreviewResponse.Step(
                     node.id(), node.nodeKey(), node.name(), kind,
-                    true, elapsedMs, credits, actualInput, output, null));
+                    success, elapsedMs, credits, actualInput, output, errorMessage));
             totalElapsed += elapsedMs;
             totalCredits = totalCredits.add(credits);
-            lastOutput = output;
+            lastOutput = success ? output : errorMessage;
         }
 
         if (lastOutput == null) {
             lastOutput = "没有启用的节点，请先在编排中添加节点";
         }
         return new AgentPreviewResponse(sid, totalElapsed, totalCredits,
-                !steps.isEmpty(), lastOutput, steps);
+                !steps.isEmpty() && steps.stream().allMatch(AgentPreviewResponse.Step::success),
+                lastOutput, steps);
     }
 
     private void logTrace(Agent agent, String mode, AgentPreviewResponse trace, boolean saveLog) {
@@ -293,7 +314,8 @@ public class DebugService {
 
     private NodeView nodeView(AgentNode node) {
         return new NodeView(node.getId(), node.getNodeKey(), node.getName(),
-                node.getToolSource(), node.getToolKey());
+                node.getToolSource(), node.getToolRefId(),
+                node.getToolKey(), node.getParamsJson());
     }
 
     private List<NodeView> snapshotNodeViews(AgentSaveRequest snapshot) {
@@ -302,7 +324,8 @@ public class DebugService {
         }
         return snapshot.nodes().stream()
                 .filter(n -> n.enabled() == null || n.enabled())
-                .map(n -> new NodeView(null, n.nodeKey(), n.name(), n.toolSource(), n.toolKey()))
+                .map(n -> new NodeView(null, n.nodeKey(), n.name(), n.toolSource(),
+                        n.toolRefId(), n.toolKey(), n.paramsJson()))
                 .toList();
     }
 
@@ -368,6 +391,7 @@ public class DebugService {
     }
 
     private record NodeView(Long id, String nodeKey, String name,
-                            String toolSource, String toolKey) {
+                            String toolSource, Long toolRefId,
+                            String toolKey, String paramsJson) {
     }
 }
