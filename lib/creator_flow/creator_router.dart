@@ -7,6 +7,10 @@ import '../data/models/task_model.dart';
 import 'models/creator_order.dart';
 import 'models/creator_wallet.dart';
 import 'pages/course_center_page.dart';
+import 'pages/course_detail_page.dart';
+import 'pages/course_enrollment_detail_page.dart';
+import 'pages/course_enrollments_page.dart';
+import 'pages/course_learning_page.dart';
 import 'pages/ai_assistant_page.dart';
 import 'pages/ai_workflow_page.dart';
 import 'pages/create_home_page.dart';
@@ -167,6 +171,30 @@ class CreatorRouter {
       GoRoute(
         path: '/profile/access-tokens',
         builder: (context, state) => const CreatorAccessTokensPage(),
+      ),
+      GoRoute(
+        path: '/course-detail/:courseId',
+        builder: (context, state) => CourseDetailPage(
+          courseId: int.tryParse(state.pathParameters['courseId'] ?? '') ?? 0,
+        ),
+      ),
+      GoRoute(
+        path: '/course-enrollments',
+        builder: (context, state) => const CourseEnrollmentsPage(),
+      ),
+      GoRoute(
+        path: '/course-enrollment/:enrollmentId',
+        builder: (context, state) => CourseEnrollmentDetailPage(
+          enrollmentId:
+              int.tryParse(state.pathParameters['enrollmentId'] ?? '') ?? 0,
+        ),
+      ),
+      GoRoute(
+        path: '/course-lesson/:courseId/:lessonId',
+        builder: (context, state) => CourseLearningPage(
+          courseId: int.tryParse(state.pathParameters['courseId'] ?? '') ?? 0,
+          lessonId: int.tryParse(state.pathParameters['lessonId'] ?? '') ?? 0,
+        ),
       ),
       GoRoute(
         path: '/workbench',

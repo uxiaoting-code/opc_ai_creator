@@ -19,6 +19,7 @@
     kb: '知识库',
     materials: '素材库',
     submissions: '作品审核',
+    courses: '课程管理',
     gateway: 'API 网关',
   };
 

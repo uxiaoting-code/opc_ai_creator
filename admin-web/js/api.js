@@ -155,6 +155,42 @@
   const del = (path, opts) =>
     request(path, Object.assign({ method: 'DELETE' }, opts || {}));
 
+  async function upload(path, file, fieldName) {
+    if (!file) throw new Error('请选择要上传的文件');
+    const form = new FormData();
+    form.append(fieldName || 'file', file);
+    const headers = {};
+    const token = getToken();
+    if (token) headers.Authorization = 'Bearer ' + token;
+    try {
+      const response = await fetch(API_BASE + path, {
+        method: 'POST',
+        headers,
+        body: form,
+      });
+      if (response.status === 401) {
+        clearToken();
+        global.dispatchEvent(new CustomEvent('admin:unauthorized'));
+        throw new Error('登录已过期，请重新登录');
+      }
+      const text = await response.text();
+      let payload = null;
+      if (text) {
+        try { payload = JSON.parse(text); } catch (_) { payload = null; }
+      }
+      if (!response.ok) {
+        throw new Error((payload && payload.message) || 'HTTP ' + response.status);
+      }
+      if (payload && payload.code !== 200) {
+        throw new Error(payload.message || '上传失败');
+      }
+      return payload ? payload.data : null;
+    } catch (error) {
+      const message = error && error.message ? error.message : '上传失败';
+      global.AdminUtil.toast(message, 'err');
+      throw error instanceof Error ? error : new Error(message);
+    }
+  }
   global.AdminApi = {
     API_BASE,
     USE_MOCK,
@@ -168,6 +204,7 @@
     post,
     put,
     del,
+    upload,
     request,
   };
 })(window);

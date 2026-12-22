@@ -1017,3 +1017,137 @@ CREATE TABLE IF NOT EXISTS `t_ai_creation_workflow_step` (
   PRIMARY KEY (`id`),
   KEY `idx_ai_workflow_step` (`workflow_id`, `step_no`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI 工作流步骤';
+
+-- =============================================================================
+--  28. 课程中心：课程、场次、课时、报名、签到、考核与学习进度
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS `t_course` (
+  `id`              BIGINT       NOT NULL AUTO_INCREMENT,
+  `course_no`       VARCHAR(40)  NOT NULL,
+  `title`           VARCHAR(160) NOT NULL,
+  `subtitle`        VARCHAR(500)          DEFAULT NULL,
+  `description`     TEXT                  DEFAULT NULL,
+  `course_type`     VARCHAR(20)  NOT NULL DEFAULT 'ONLINE',
+  `cover_url`       VARCHAR(1000)         DEFAULT NULL,
+  `teacher_name`    VARCHAR(80)           DEFAULT NULL,
+  `teacher_title`   VARCHAR(120)          DEFAULT NULL,
+  `teacher_bio`     VARCHAR(1000)         DEFAULT NULL,
+  `highlights_json` JSON                  DEFAULT NULL,
+  `pass_score`      INT          NOT NULL DEFAULT 80,
+  `status`          VARCHAR(20)  NOT NULL DEFAULT 'DRAFT',
+  `sort_order`      INT          NOT NULL DEFAULT 0,
+  `deleted`         TINYINT(1)   NOT NULL DEFAULT 0,
+  `created_at`      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_course_no` (`course_no`),
+  KEY `idx_course_status` (`status`, `deleted`, `sort_order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='课程主数据';
+
+CREATE TABLE IF NOT EXISTS `t_course_session` (
+  `id`                BIGINT       NOT NULL AUTO_INCREMENT,
+  `course_id`         BIGINT       NOT NULL,
+  `session_no`        VARCHAR(40)  NOT NULL,
+  `city`              VARCHAR(80)  NOT NULL,
+  `term`              VARCHAR(80)  NOT NULL,
+  `start_at`          DATETIME     NOT NULL,
+  `end_at`            DATETIME     NOT NULL,
+  `address`           VARCHAR(500) NOT NULL,
+  `teacher_name`      VARCHAR(80)           DEFAULT NULL,
+  `capacity`          INT          NOT NULL,
+  `checkin_start_at`  DATETIME              DEFAULT NULL,
+  `checkin_end_at`    DATETIME              DEFAULT NULL,
+  `status`            VARCHAR(20)  NOT NULL DEFAULT 'OPEN',
+  `sort_order`        INT          NOT NULL DEFAULT 0,
+  `deleted`           TINYINT(1)   NOT NULL DEFAULT 0,
+  `created_at`        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_course_session_no` (`session_no`),
+  KEY `idx_course_session_course` (`course_id`, `deleted`, `sort_order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='线下课程场次';
+
+CREATE TABLE IF NOT EXISTS `t_course_lesson` (
+  `id`              BIGINT        NOT NULL AUTO_INCREMENT,
+  `course_id`       BIGINT        NOT NULL,
+  `chapter_title`   VARCHAR(160)           DEFAULT NULL,
+  `title`           VARCHAR(180)  NOT NULL,
+  `summary`         TEXT                   DEFAULT NULL,
+  `teacher_name`    VARCHAR(80)            DEFAULT NULL,
+  `duration_seconds` INT          NOT NULL DEFAULT 0,
+  `video_source`    VARCHAR(20)   NOT NULL DEFAULT 'URL',
+  `video_url`       VARCHAR(1000)          DEFAULT NULL,
+  `cover_url`       VARCHAR(1000)          DEFAULT NULL,
+  `preview_allowed` TINYINT(1)    NOT NULL DEFAULT 0,
+  `sort_order`      INT           NOT NULL DEFAULT 0,
+  `deleted`         TINYINT(1)    NOT NULL DEFAULT 0,
+  `created_at`      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_course_lesson_course` (`course_id`, `deleted`, `sort_order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='课程课时';
+
+CREATE TABLE IF NOT EXISTS `t_course_enrollment` (
+  `id`            BIGINT       NOT NULL AUTO_INCREMENT,
+  `dedupe_key`    VARCHAR(80)  NOT NULL,
+  `enrollment_no` VARCHAR(32)  NOT NULL,
+  `user_id`       BIGINT       NOT NULL,
+  `course_id`     BIGINT       NOT NULL,
+  `session_id`    BIGINT                DEFAULT NULL,
+  `status`        VARCHAR(20)  NOT NULL DEFAULT 'ENROLLED',
+  `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_course_enrollment_no` (`enrollment_no`),
+  UNIQUE KEY `uk_course_enrollment_dedupe` (`dedupe_key`),
+  KEY `idx_course_enrollment_user` (`user_id`, `course_id`, `status`),
+  KEY `idx_course_enrollment_session` (`session_id`, `status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='课程报名';
+
+CREATE TABLE IF NOT EXISTS `t_course_attendance` (
+  `id`             BIGINT      NOT NULL AUTO_INCREMENT,
+  `enrollment_id`  BIGINT      NOT NULL,
+  `user_id`        BIGINT      NOT NULL,
+  `session_id`     BIGINT      NOT NULL,
+  `checked_in_at`  DATETIME    NOT NULL,
+  `checked_in_by`  BIGINT      NOT NULL,
+  `method`         VARCHAR(20) NOT NULL DEFAULT 'CODE',
+  `remark`         VARCHAR(500)         DEFAULT NULL,
+  `created_at`     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_course_attendance_enrollment` (`enrollment_id`),
+  KEY `idx_course_attendance_session` (`session_id`, `checked_in_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='课程签到';
+
+CREATE TABLE IF NOT EXISTS `t_course_assessment` (
+  `id`             BIGINT       NOT NULL AUTO_INCREMENT,
+  `enrollment_id`  BIGINT       NOT NULL,
+  `user_id`        BIGINT       NOT NULL,
+  `course_id`      BIGINT       NOT NULL,
+  `score`          INT          NOT NULL,
+  `is_passed`      TINYINT(1)   NOT NULL DEFAULT 0,
+  `comment`        VARCHAR(1000)         DEFAULT NULL,
+  `assessed_by`    BIGINT       NOT NULL,
+  `assessed_at`    DATETIME     NOT NULL,
+  `created_at`     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_course_assessment_enrollment` (`enrollment_id`),
+  KEY `idx_course_assessment_course` (`course_id`, `is_passed`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='课程考核结果';
+
+CREATE TABLE IF NOT EXISTS `t_course_learning_progress` (
+  `id`                BIGINT      NOT NULL AUTO_INCREMENT,
+  `enrollment_id`     BIGINT      NOT NULL,
+  `user_id`           BIGINT      NOT NULL,
+  `lesson_id`         BIGINT      NOT NULL,
+  `progress_seconds`  INT         NOT NULL DEFAULT 0,
+  `completed`         TINYINT(1)  NOT NULL DEFAULT 0,
+  `last_viewed_at`    DATETIME             DEFAULT NULL,
+  `created_at`        DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`        DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_course_progress_enrollment_lesson` (`enrollment_id`, `lesson_id`),
+  KEY `idx_course_progress_user` (`user_id`, `lesson_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='课程学习进度';

@@ -225,6 +225,13 @@ class ApiEndpoints {
   static const String aiOptions = '/ai/options';
   static const String accessTokens = '/profile/access-tokens';
   static String accessToken(int id) => '/profile/access-tokens/$id';
+  // --- 课程中心 ---
+  static const String courses = '/courses';
+  static String courseDetail(int id) => '/courses/$id';
+  static String courseEnroll(int id) => '/courses/$id/enrollments';
+  static const String courseEnrollments = '/courses/enrollments';
+  static String courseEnrollment(int id) => '/courses/enrollments/$id';
+  static String courseLessonProgress(int id) => '/courses/lessons/$id/progress';
   static const String aiWorkflowPlan = '/ai/workflows/plan';
   static String aiWorkflow(String workflowNo) => '/ai/workflows/$workflowNo';
   static String aiWorkflowConfirm(String workflowNo) =>
