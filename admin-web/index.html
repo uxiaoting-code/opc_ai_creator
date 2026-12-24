@@ -32,7 +32,8 @@
       <button class="anv" data-pg="users"><i>👥</i>用户管理</button>
       <button class="anv" data-pg="bills"><i>🧾</i>账单管理</button>
       <button class="anv" data-pg="models"><i>🧠</i>大模型配置</button>
-      <button class="anv" data-pg="agents"><i>🤖</i>智能体工作流编排</button>
+      <button class="anv" data-pg="styles"><i>🎨</i>创作风格</button>
+      <button class="anv" data-pg="ai-skills"><i>✨</i>AI 技能</button>
       <button class="anv" data-pg="usage"><i>⚡</i>算力使用</button>
       <button class="anv" data-pg="settings"><i>⚙</i>系统设置</button>
       <button class="anv" data-pg="debug"><i>🧪</i>调试面板</button>
@@ -177,6 +178,47 @@
         </table>
         </div>
         <div class="pager"><span id="model-count">共 0 条</span><div class="pg-btns" id="model-pager"></div></div>
+      </div>
+    </section>
+
+    <!-- ===== 创作风格（旧 t_skill，不改表语义） ===== -->
+    <section class="page hidden" id="pg-styles">
+      <div class="toolbar">
+        <div class="tb-search"><span>🔍</span><input id="style-search" type="text" placeholder="搜索风格名称 / 编码 / 场景..." /></div>
+        <select class="tb-select" id="style-type-filter">
+          <option value="">全部类型</option><option value="TEXT_TO_IMAGE">文生图</option>
+          <option value="IMAGE_TO_VIDEO">图生视频</option><option value="TEXT_TO_AUDIO">文本转音频</option>
+        </select>
+        <span class="tb-spacer"></span>
+        <button class="btn ghost" id="btn-style-refresh" type="button">刷新</button>
+        <button class="btn teal" id="btn-style-add" type="button">＋ 新建创作风格</button>
+      </div>
+      <div class="panel flat">
+        <div class="table-scroll">
+          <table class="tbl" id="style-table">
+            <thead><tr><th>风格</th><th>类型</th><th>场景</th><th>默认模型</th><th>参数</th><th>使用次数</th><th>状态</th><th>操作</th></tr></thead>
+            <tbody><tr><td colspan="8" class="empty-cell">正在加载创作风格…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="pager"><span id="style-summary">正在加载…</span></div>
+      </div>
+    </section>
+
+    <!-- ===== 新 Agent Skill ===== -->
+    <section class="page hidden" id="pg-ai-skills">
+      <div class="toolbar">
+        <span class="tb-spacer"></span>
+        <button class="btn ghost" id="btn-ai-skill-refresh" type="button">刷新</button>
+        <button class="btn teal" id="btn-ai-skill-add" type="button">＋ 新建 AI 技能</button>
+      </div>
+      <div class="panel flat">
+        <div class="table-scroll">
+          <table class="tbl" id="ai-skill-table">
+            <thead><tr><th>技能</th><th>分类</th><th>版本</th><th>状态</th><th>更新时间</th><th>操作</th></tr></thead>
+            <tbody><tr><td colspan="6" class="empty-cell">正在加载 AI 技能…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="pager"><span id="ai-skill-summary">正在加载…</span></div>
       </div>
     </section>
 
@@ -907,6 +949,60 @@
   </div>
 </div>
 
+<!-- ===== 创作风格编辑弹窗 ===== -->
+<div class="mask hidden" id="modal-style">
+  <div class="dlg provider-dialog">
+    <div class="dlg-head"><strong id="style-dialog-title">新建创作风格</strong><button class="dlg-x" data-close="modal-style" type="button">✕</button></div>
+    <div class="dlg-2col">
+      <div><label class="f-label">风格编码 *</label><input class="f-input" id="style-code" maxlength="50" /></div>
+      <div><label class="f-label">风格名称 *</label><input class="f-input" id="style-name" maxlength="50" /></div>
+    </div>
+    <div class="dlg-2col">
+      <div><label class="f-label">类型 *</label><select class="f-input" id="style-type"><option value="TEXT_TO_IMAGE">文生图</option><option value="IMAGE_TO_VIDEO">图生视频</option><option value="TEXT_TO_AUDIO">文本转音频</option></select></div>
+      <div><label class="f-label">排序</label><input class="f-input" id="style-sort" type="number" value="0" /></div>
+    </div>
+    <label class="f-label">适用场景</label><input class="f-input" id="style-scene" maxlength="100" />
+    <label class="f-label">说明</label><textarea class="f-textarea" id="style-description" maxlength="500"></textarea>
+    <div class="dlg-2col">
+      <div><label class="f-label">默认 Provider</label><input class="f-input" id="style-provider" value="mock" /></div>
+      <div><label class="f-label">默认模型名</label><input class="f-input" id="style-model" /></div>
+    </div>
+    <div class="dlg-2col">
+      <div><label class="f-label">步数</label><input class="f-input" id="style-steps" type="number" value="25" /></div>
+      <div><label class="f-label">CFG</label><input class="f-input" id="style-cfg" type="number" step="0.1" value="7" /></div>
+    </div>
+    <div class="dlg-2col">
+      <div><label class="f-label">宽度</label><input class="f-input" id="style-width" type="number" value="1024" /></div>
+      <div><label class="f-label">高度</label><input class="f-input" id="style-height" type="number" value="1024" /></div>
+    </div>
+    <label class="f-label">提示词前缀</label><textarea class="f-textarea provider-code" id="style-prefix"></textarea>
+    <label class="f-label">提示词后缀</label><textarea class="f-textarea provider-code" id="style-suffix"></textarea>
+    <label class="f-label">负面提示词</label><textarea class="f-textarea provider-code" id="style-negative"></textarea>
+    <label class="f-label">扩展参数 JSON</label><textarea class="f-textarea provider-code" id="style-params" placeholder='{"durationSeconds":5}'></textarea>
+    <div class="dlg-foot"><button class="btn ghost" data-close="modal-style" type="button">取消</button><button class="btn teal" id="style-save" type="button">保存风格</button></div>
+  </div>
+</div>
+
+<!-- ===== AI 技能编辑弹窗 ===== -->
+<div class="mask hidden" id="modal-ai-skill">
+  <div class="dlg provider-dialog">
+    <div class="dlg-head"><strong id="ai-skill-dialog-title">新建 AI 技能</strong><button class="dlg-x" data-close="modal-ai-skill" type="button">✕</button></div>
+    <div class="dlg-2col">
+      <div><label class="f-label">技能编码 *</label><input class="f-input" id="ai-skill-code" maxlength="80" /></div>
+      <div><label class="f-label">技能名称 *</label><input class="f-input" id="ai-skill-name" maxlength="100" /></div>
+    </div>
+    <div class="dlg-2col">
+      <div><label class="f-label">分类 *</label><input class="f-input" id="ai-skill-category" value="CREATION" /></div>
+      <div><label class="f-label">图标</label><input class="f-input" id="ai-skill-icon" value="✨" maxlength="20" /></div>
+    </div>
+    <label class="f-label">说明</label><textarea class="f-textarea" id="ai-skill-description" maxlength="500"></textarea>
+    <label class="f-label">任务方法 Instructions *</label><textarea class="f-textarea tall provider-code" id="ai-skill-instructions" placeholder="写清楚任务目标、步骤和约束"></textarea>
+    <label class="f-label">Manifest JSON *</label><textarea class="f-textarea tall provider-code" id="ai-skill-manifest" placeholder='{"allowedTools":[],"allowedStyles":[],"allowedActions":[]}'></textarea>
+    <label class="f-label">版本说明</label><input class="f-input" id="ai-skill-change-note" maxlength="500" />
+    <div class="dlg-foot"><button class="btn ghost" data-close="modal-ai-skill" type="button">取消</button><button class="btn teal" id="ai-skill-save" type="button">保存草稿</button></div>
+  </div>
+</div>
+
 <!-- 公共层：工具 / 请求 / 应用壳 -->
 <script src="js/util.js"></script>
 <script src="js/api.js"></script>
@@ -921,6 +1017,8 @@
 <script src="js/pages/settings.js"></script>
 <script src="js/pages/debug.js"></script>
 <script src="js/pages/mcp.js"></script>
+<script src="js/pages/styles.js"></script>
+<script src="js/pages/ai-skills.js"></script>
 <script src="js/pages/kb.js"></script>
 <script src="js/pages/materials.js"></script>
 <script src="js/pages/submissions.js"></script>

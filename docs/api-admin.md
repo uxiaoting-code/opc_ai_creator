@@ -787,6 +787,25 @@ PENDING → CANCELLED
 
 ---
 
+## ⑯ 创作风格与新 Agent Skill
+
+### 创作风格（旧 t_skill，保持原语义）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/admin/styles` | 全部创作风格（含下线） |
+| POST | `/api/admin/styles` | 新建草稿（默认下线） |
+| PUT | `/api/admin/styles/{id}` | 编辑 |
+| POST | `/api/admin/styles/{id}/publish` | 上线，用户端可选择 |
+| POST | `/api/admin/styles/{id}/offline` | 下线 |
+| POST | `/api/admin/styles/{id}/clone` | 复制为下线草稿 |
+
+### 新 Agent Skill（独立于 t_skill）
+
+`/api/admin/ai-skills/**` 管理 Instructions、Manifest、版本快照与发布状态，不操作旧 `t_skill` 表。详见 `docs/agent-skill.md`。
+
+---
+
 ## ⑮ 变更记录
 
 | 日期 | 版本 | 改动 | 谁 |

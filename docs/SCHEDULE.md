@@ -254,6 +254,7 @@
 - [x] 新 Agent Skill 第一版：独立 `t_ai_skill_*`、版本/Manifest/工具白名单、真实 LangChain 工具调用、Mock 演示、运行记录。
 - [x] 首个“商单视觉导演” Skill：读取订单/创作预设/模型，输出结构化方案，用户确认后调用 Harness；旧 `t_skill` 名称与语义保持不变。
 - [x] Flutter 创作首页新增「AI 技能」入口，支持选择技能、运行方案和确认生成。
+- [x] admin-web 新增「创作风格」页面（旧 `t_skill` 创建/编辑/复制/上线/下线）和「AI 技能」页面（Instructions/Manifest/版本/发布/下线）。
 - [ ] 完成 P0-11 最终端到端复验。
 
 ### D.1 P0 状态一致性整改（2026-11-05）

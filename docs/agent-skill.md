@@ -30,6 +30,8 @@
 | POST | `/api/admin/ai-skills/{id}/publish` | 发布当前版本 |
 | POST | `/api/admin/ai-skills/{id}/offline` | 下线 |
 
+`admin-web` 已增加两个独立菜单：`创作风格`（旧 `t_skill`）和 `AI 技能`（本文件的新体系）。原节点编排页从导航隐藏但代码保留。
+
 ## 首个 Skill：商单视觉导演
 
 `order-visual-director` 的流程：
