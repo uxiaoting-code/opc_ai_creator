@@ -31,17 +31,38 @@ public class AgentSkillSchemaMigration implements ApplicationRunner {
             mysql = connection.getMetaData().getDatabaseProductName()
                     .toLowerCase().contains("mysql");
         }
-        if (!mysql) return;
+        if (!mysql) {
+            try {
+                jdbc.execute("""
+                        UPDATE t_ai_skill_definition
+                        SET published_version = current_version
+                        WHERE status = 'PUBLISHED' AND published_version IS NULL
+                        """);
+            } catch (Exception ignored) {
+                // 首次建表时可能尚无记录。
+            }
+            return;
+        }
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS t_ai_skill_definition (
                   id BIGINT NOT NULL AUTO_INCREMENT,
                   code VARCHAR(80) NOT NULL, name VARCHAR(100) NOT NULL,
                   category VARCHAR(40) NOT NULL, description VARCHAR(500) NULL,
                   icon VARCHAR(20) NULL, status VARCHAR(20) NOT NULL,
-                  current_version INT NOT NULL, created_by VARCHAR(50) NULL,
+                  current_version INT NOT NULL, published_version INT NULL, created_by VARCHAR(50) NULL,
                   created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
                   PRIMARY KEY (id), UNIQUE KEY uk_ai_skill_code (code)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """);
+        try {
+            jdbc.query("SELECT published_version FROM t_ai_skill_definition WHERE 1=0", rs -> {});
+        } catch (Exception missing) {
+            jdbc.execute("ALTER TABLE t_ai_skill_definition ADD COLUMN published_version INT NULL");
+        }
+        jdbc.execute("""
+                UPDATE t_ai_skill_definition
+                SET published_version = current_version
+                WHERE status = 'PUBLISHED' AND published_version IS NULL
                 """);
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS t_ai_skill_version (

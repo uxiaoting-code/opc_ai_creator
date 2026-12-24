@@ -37,6 +37,10 @@ public class AiSkillDefinition extends BaseEntity {
     @Column(name = "current_version", nullable = false)
     private Integer currentVersion;
 
+    /** 当前线上版本；编辑创建新草稿时不变，发布时才切换。 */
+    @Column(name = "published_version")
+    private Integer publishedVersion;
+
     @Column(name = "created_by", length = 50)
     private String createdBy;
 }

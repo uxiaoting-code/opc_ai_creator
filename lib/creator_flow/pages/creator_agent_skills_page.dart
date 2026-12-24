@@ -127,6 +127,9 @@ class _CreatorAgentSkillsPageState extends State<CreatorAgentSkillsPage> {
         .whereType<Map>()
         .map((item) => Map<String, dynamic>.from(item))
         .toList();
+    final trace = (_result?['toolTrace'] as List? ?? const [])
+        .map((item) => item.toString())
+        .toList();
     return CreatorScreen(
       title: 'AI 技能',
       onBack: () => Navigator.of(context).pop(),
@@ -212,6 +215,24 @@ class _CreatorAgentSkillsPageState extends State<CreatorAgentSkillsPage> {
                         style: TextStyle(fontSize: 11),
                       ),
                     ),
+                  if (trace.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      '工具调用轨迹',
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: trace
+                          .map((name) => Chip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(name, style: const TextStyle(fontSize: 11)),
+                              ))
+                          .toList(),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -228,6 +249,18 @@ class _CreatorAgentSkillsPageState extends State<CreatorAgentSkillsPage> {
                         ),
                         const SizedBox(height: 6),
                         Text(item['prompt'] as String? ?? ''),
+                        const SizedBox(height: 6),
+                        Text(
+                          '风格：${item['styleName'] ?? item['styleCode'] ?? item['styleId'] ?? '自动'}'
+                          ' · 模型：${item['modelName'] ?? item['providerConfigId'] ?? '自动'}',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        if (item['params'] is Map &&
+                            (item['params'] as Map).isNotEmpty)
+                          Text(
+                            '参数：${item['params']}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
                         if ((item['reason'] as String? ?? '').isNotEmpty) ...[
                           const SizedBox(height: 6),
                           Text(

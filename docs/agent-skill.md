@@ -32,6 +32,16 @@
 
 `admin-web` 已增加两个独立菜单：`创作风格`（旧 `t_skill`）和 `AI 技能`（本文件的新体系）。原节点编排页从导航隐藏但代码保留。
 
+## 版本与执行约束
+
+- 编辑已发布 Skill 会创建新草稿版本，线上 `published_version` 保持不变；发布后才切换线上版本。
+- Manifest 的 `allowedTools` 同时过滤业务工具和 MCP 工具。
+- `allowedStyles` 会在确认生成时二次校验，不能传入白名单外的 Style。
+- `allowedModels` 非空时限制 providerConfigId；为空表示允许已上架 IMAGE 模型。
+- `maxRounds` 传给 LangChain4j 限制工具调用轮次。
+- 确认创建任务使用数据库行锁，并保持重复确认幂等。
+- 运行响应返回 `toolTrace`，Flutter 展示工具调用轨迹、风格名、模型名和参数摘要。
+
 ## 首个 Skill：商单视觉导演
 
 `order-visual-director` 的流程：

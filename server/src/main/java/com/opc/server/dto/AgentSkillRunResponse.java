@@ -1,6 +1,7 @@
 package com.opc.server.dto;
 
 import tools.jackson.databind.JsonNode;
+import java.util.List;
 
 public record AgentSkillRunResponse(
         String runNo,
@@ -14,6 +15,7 @@ public record AgentSkillRunResponse(
         String reply,
         JsonNode plan,
         long toolCallCount,
+        List<String> toolTrace,
         long elapsedMs
 ) {
 }

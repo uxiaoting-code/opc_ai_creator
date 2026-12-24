@@ -11,6 +11,7 @@ public record AgentSkillAdminResponse(
         String icon,
         String status,
         Integer version,
+        Integer publishedVersion,
         String instructionsMd,
         String manifestJson,
         String changeNote,

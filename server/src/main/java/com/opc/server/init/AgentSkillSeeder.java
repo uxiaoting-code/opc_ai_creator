@@ -39,7 +39,15 @@ public class AgentSkillSeeder implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
-        if (definitionRepository.findByCode(CODE).isPresent()) return;
+        var existing = definitionRepository.findByCode(CODE);
+        if (existing.isPresent()) {
+            var skill = existing.get();
+            if ("PUBLISHED".equals(skill.getStatus()) && skill.getPublishedVersion() == null) {
+                skill.setPublishedVersion(skill.getCurrentVersion());
+                definitionRepository.save(skill);
+            }
+            return;
+        }
         Map<String, Object> manifest = Map.of(
                 "allowedTools", List.of(
                         "get_current_work", "get_order_detail",

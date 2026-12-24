@@ -17,8 +17,9 @@
     tbody.innerHTML = rows.map((item) => `
       <tr>
         <td><strong>${esc(item.icon || '✨')} ${esc(item.name)}</strong><em>${esc(item.code)} · ${esc(item.description || '')}</em></td>
-        <td>${esc(item.category)}</td><td>v${esc(item.version)}</td>
-        <td><span class="bdg ${item.status === 'PUBLISHED' ? 'teal' : item.status === 'DRAFT' ? 'gold' : 'red'}">${item.status === 'PUBLISHED' ? '已发布' : item.status === 'DRAFT' ? '草稿' : '已下线'}</span></td>
+        <td>${esc(item.category)}</td>
+        <td>${item.publishedVersion ? `线上 v${esc(item.publishedVersion)}` : '未发布'}${item.version && item.version !== item.publishedVersion ? `<em> · 草稿 v${esc(item.version)}</em>` : ''}</td>
+        <td><span class="bdg ${item.status === 'PUBLISHED' ? 'teal' : item.status === 'DRAFT' ? 'gold' : 'red'}">${item.status === 'PUBLISHED' ? (item.publishedVersion && item.version !== item.publishedVersion ? '已发布 + 新草稿' : '已发布') : item.status === 'DRAFT' ? '草稿' : '已下线'}</span></td>
         <td>${esc(global.AdminUtil.formatDateTime(item.updatedAt))}</td>
         <td class="ops">
           <button class="op edit" data-ai-skill-action="edit" data-id="${item.id}">编辑</button>

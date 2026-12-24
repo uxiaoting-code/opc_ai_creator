@@ -2,6 +2,7 @@ package com.opc.server.agentskill;
 
 import com.opc.server.ai.langchain.AgentSkillAssistant;
 import com.opc.server.ai.langchain.ChatModelFactory;
+import com.opc.server.ai.langchain.McpLangChainToolProvider;
 import com.opc.server.ai.langchain.ResolvedChatModel;
 import com.opc.server.common.BizException;
 import com.opc.server.common.ErrorCode;
@@ -25,6 +26,7 @@ import com.opc.server.repository.AiSkillVersionRepository;
 import com.opc.server.repository.AiToolCallLogRepository;
 import com.opc.server.repository.SkillRepository;
 import com.opc.server.service.OrderService;
+import com.opc.server.service.McpService;
 import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
@@ -54,6 +56,7 @@ public class AgentSkillRuntimeService {
     private final AiProviderConfigRepository providerRepository;
     private final HarnessService harnessService;
     private final ChatModelFactory chatModelFactory;
+    private final McpService mcpService;
     private final ObjectMapper objectMapper;
 
     public AgentSkillRuntimeService(
@@ -66,6 +69,7 @@ public class AgentSkillRuntimeService {
             AiProviderConfigRepository providerRepository,
             HarnessService harnessService,
             ChatModelFactory chatModelFactory,
+            McpService mcpService,
             ObjectMapper objectMapper) {
         this.definitionRepository = definitionRepository;
         this.versionRepository = versionRepository;
@@ -76,15 +80,17 @@ public class AgentSkillRuntimeService {
         this.providerRepository = providerRepository;
         this.harnessService = harnessService;
         this.chatModelFactory = chatModelFactory;
+        this.mcpService = mcpService;
         this.objectMapper = objectMapper;
     }
 
     @Transactional(readOnly = true)
     public List<AgentSkillOptionResponse> listPublished() {
         return definitionRepository.findByStatusOrderByIdAsc("PUBLISHED").stream()
+                .filter(item -> item.getPublishedVersion() != null)
                 .map(item -> new AgentSkillOptionResponse(
                         item.getId(), item.getCode(), item.getName(), item.getCategory(),
-                        item.getDescription(), item.getIcon(), item.getCurrentVersion(),
+                        item.getDescription(), item.getIcon(), item.getPublishedVersion(),
                         item.getStatus()))
                 .toList();
     }
@@ -92,10 +98,11 @@ public class AgentSkillRuntimeService {
     @Transactional
     public AgentSkillRunResponse run(Long userId, String code, AgentSkillRunRequest request) {
         AiSkillDefinition definition = definitionRepository.findByCode(code)
-                .filter(item -> "PUBLISHED".equals(item.getStatus()))
+                .filter(item -> "PUBLISHED".equals(item.getStatus())
+                        && item.getPublishedVersion() != null)
                 .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "Agent Skill 未发布或不存在"));
         AiSkillVersion version = versionRepository
-                .findBySkillIdAndVersionNo(definition.getId(), definition.getCurrentVersion())
+                .findBySkillIdAndVersionNo(definition.getId(), definition.getPublishedVersion())
                 .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "Agent Skill 版本不存在"));
         Manifest manifest = manifest(version);
 
@@ -123,7 +130,10 @@ public class AgentSkillRuntimeService {
                 AgentSkillAssistant assistant = AiServices.builder(AgentSkillAssistant.class)
                         .chatModel(resolved.model())
                         .systemMessage(systemMessage(version.getInstructionsMd(), manifest))
-                        .toolProvider(tools)
+                        .toolProviders(tools, new McpLangChainToolProvider(
+                                userId, run.getId(), mcpService, toolLogRepository,
+                                objectMapper, Set.copyOf(manifest.allowedTools())))
+                        .maxToolCallingRoundTrips(Math.max(1, manifest.maxRounds()))
                         .toolArgumentsErrorHandler(ToolArgumentsErrorHandler.sendExceptionMessageToLlm())
                         .toolExecutionErrorHandler(ToolExecutionErrorHandler.failInvocationUnlessVisibleToLlm())
                         .build();
@@ -134,7 +144,10 @@ public class AgentSkillRuntimeService {
                 reply = plan.path("summary").asText("已生成创作方案，请确认后创建任务。");
             }
             long elapsed = System.currentTimeMillis() - start;
-            long toolCalls = toolLogRepository.countBySessionIdAndUserId(run.getId(), userId);
+            var toolLogs = toolLogRepository
+                    .findBySessionIdAndUserIdOrderByIdAsc(run.getId(), userId);
+            long toolCalls = toolLogs.size();
+            List<String> trace = toolLogs.stream().map(item -> item.getToolName()).toList();
             run.setPlanJson(objectMapper.writeValueAsString(plan));
             run.setStatus("WAITING_CONFIRMATION");
             run.setElapsedMs(elapsed);
@@ -142,7 +155,8 @@ public class AgentSkillRuntimeService {
             return new AgentSkillRunResponse(
                     run.getRunNo(), definition.getCode(), definition.getName(),
                     version.getVersionNo(), run.getStatus(), resolved.mock(),
-                    resolved.provider(), resolved.modelName(), reply, plan, toolCalls, elapsed);
+                    resolved.provider(), resolved.modelName(), reply, plan,
+                    toolCalls, trace, elapsed);
         } catch (Exception error) {
             run.setStatus("FAILED");
             run.setErrorMsg(truncate(safeMessage(error), 1000));
@@ -155,7 +169,7 @@ public class AgentSkillRuntimeService {
 
     @Transactional
     public TaskResponse confirm(Long userId, String runNo, AgentSkillConfirmRequest request) {
-        AiSkillRun run = runRepository.findByRunNoAndUserId(runNo, userId)
+        AiSkillRun run = runRepository.findByRunNoAndUserIdForUpdate(runNo, userId)
                 .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "Skill 运行记录不存在"));
         if ("SUCCEEDED".equals(run.getStatus()) && run.getResultTaskId() != null) {
             return TaskResponse.from(harnessService.getTask(userId, run.getResultTaskId()));
@@ -171,6 +185,20 @@ public class AgentSkillRuntimeService {
         Manifest manifest = manifest(version);
         if (!manifest.allowedActions().contains("CREATE_IMAGE_TASK")) {
             throw new BizException(ErrorCode.BAD_REQUEST, "当前 Skill 未授权创建图片任务");
+        }
+        Skill style = styleRepository.findById(request.styleId())
+                .orElseThrow(() -> new BizException(ErrorCode.SKILL_NOT_FOUND));
+        if (style.getType() != SkillType.TEXT_TO_IMAGE) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "所选风格不是文生图风格");
+        }
+        if (!manifest.allowedStyles().isEmpty()
+                && !manifest.allowedStyles().contains(style.getCode())) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "所选风格不在当前 Skill 白名单内");
+        }
+        if (!manifest.allowedModels().isEmpty()
+                && (request.providerConfigId() == null
+                || !manifest.allowedModels().contains(String.valueOf(request.providerConfigId())))) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "所选模型不在当前 Skill 白名单内");
         }
         var task = harnessService.createTask(
                 userId, TaskType.TEXT_TO_IMAGE, request.styleId(),
@@ -197,7 +225,9 @@ public class AgentSkillRuntimeService {
         recommendation.put("title", style == null ? "图片创作方案" : style.getName());
         recommendation.put("styleId", style == null ? null : style.getId());
         recommendation.put("styleCode", style == null ? null : style.getCode());
+        recommendation.put("styleName", style == null ? null : style.getName());
         recommendation.put("providerConfigId", model == null ? null : model.id());
+        recommendation.put("modelName", model == null ? null : model.name());
         recommendation.put("mediaType", "IMAGE");
         recommendation.put("prompt", prompt);
         recommendation.put("negativePrompt", style == null ? null : style.getNegativePrompt());
@@ -244,9 +274,10 @@ public class AgentSkillRuntimeService {
             List<String> tools = strings(node.path("allowedTools"));
             List<String> styles = strings(node.path("allowedStyles"));
             List<String> actions = strings(node.path("allowedActions"));
+            List<String> models = strings(node.path("allowedModels"));
             int maxRounds = node.path("maxRounds").asInt(6);
             int timeout = node.path("timeoutSeconds").asInt(60);
-            return new Manifest(tools, styles, actions, maxRounds, timeout);
+            return new Manifest(tools, styles, actions, models, maxRounds, timeout);
         } catch (Exception e) {
             throw new BizException(ErrorCode.BAD_REQUEST, "Skill Manifest 损坏");
         }
@@ -276,6 +307,7 @@ public class AgentSkillRuntimeService {
     }
 
     private record Manifest(List<String> allowedTools, List<String> allowedStyles,
-                            List<String> allowedActions, int maxRounds, int timeoutSeconds) {
+                            List<String> allowedActions, List<String> allowedModels,
+                            int maxRounds, int timeoutSeconds) {
     }
 }

@@ -48,7 +48,7 @@ public class AgentSkillAdminService {
                 .category(request.category().trim().toUpperCase())
                 .description(trimToNull(request.description()))
                 .icon(trimToNull(request.icon())).status("DRAFT")
-                .currentVersion(1).createdBy("admin").build());
+                .currentVersion(1).publishedVersion(null).createdBy("admin").build());
         saveVersion(definition.getId(), 1, request);
         return response(definition);
     }
@@ -63,7 +63,7 @@ public class AgentSkillAdminService {
         definition.setDescription(trimToNull(request.description()));
         definition.setIcon(trimToNull(request.icon()));
         definition.setCurrentVersion(next);
-        definition.setStatus("DRAFT");
+        definition.setStatus(definition.getPublishedVersion() == null ? "DRAFT" : "PUBLISHED");
         definitionRepository.save(definition);
         saveVersion(definition.getId(), next, request);
         return response(definition);
@@ -72,6 +72,7 @@ public class AgentSkillAdminService {
     @Transactional
     public AgentSkillAdminResponse publish(Long id) {
         AiSkillDefinition definition = load(id);
+        definition.setPublishedVersion(definition.getCurrentVersion());
         definition.setStatus("PUBLISHED");
         return response(definitionRepository.save(definition));
     }
@@ -100,6 +101,7 @@ public class AgentSkillAdminService {
                 definition.getId(), definition.getCode(), definition.getName(),
                 definition.getCategory(), definition.getDescription(), definition.getIcon(),
                 definition.getStatus(), definition.getCurrentVersion(),
+                definition.getPublishedVersion(),
                 version == null ? null : version.getInstructionsMd(),
                 version == null ? null : version.getManifestJson(),
                 version == null ? null : version.getChangeNote(),
