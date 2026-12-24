@@ -31,6 +31,8 @@ import dev.langchain4j.service.AiServices;
 import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
 import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
 import org.springframework.stereotype.Service;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -46,6 +48,8 @@ import java.util.UUID;
 /** 新 Agent Skill 的真实运行、结构化方案和确认生成闭环。 */
 @Service
 public class AgentSkillRuntimeService {
+
+    private static final Logger log = LoggerFactory.getLogger(AgentSkillRuntimeService.class);
 
     private final AiSkillDefinitionRepository definitionRepository;
     private final AiSkillVersionRepository versionRepository;
@@ -147,6 +151,7 @@ public class AgentSkillRuntimeService {
                 } catch (Exception firstError) {
                     // 标准两阶段：第一阶段模型调用真实工具；第二阶段不再暴露工具，
                     // 把真实工具结果交给同模型整理为 JSON，避免空手重写或再次调用工具。
+                    String repairedRaw = null;
                     try {
                         var evidenceLogs = toolLogRepository
                                 .findBySessionIdAndUserIdOrderByIdAsc(run.getId(), userId);
@@ -184,9 +189,13 @@ public class AgentSkillRuntimeService {
                                     .append(truncate(log.getOutputJson(), 6000)).append('\n');
                         }
                         String repaired = finalizer.chat(repairPayload.toString());
+                        repairedRaw = repaired;
                         plan = parsePlan(repaired);
                         reply = plan.path("summary").asText("已生成创作方案，请确认后创建任务。");
                     } catch (Exception secondError) {
+                        log.warn("Agent Skill 模型输出整理失败。首轮原始输出：{}；整理阶段原始输出：{}；错误：{}",
+                                truncate(raw, 1500), truncate(repairedRaw, 3000),
+                                safeMessage(secondError));
                         effectiveMock = true;
                         Map<String, Object> fallback = mockPlan(
                                 userId, request.message().trim(), request.orderId());
@@ -382,8 +391,9 @@ public class AgentSkillRuntimeService {
     private String systemMessage(String instructions, Manifest manifest) {
         return instructions + "\n\n允许的旧创作风格 code：" + manifest.allowedStyles()
                 + "\n只能使用已授权工具：" + manifest.allowedTools()
-                + "\n最终只输出一个 JSON 对象，必须包含 summary、recommendations、risks、nextAction；"
-                + "不得输出 Markdown。";
+                + "\n最终只输出一个 JSON 对象，根对象只允许 summary、recommendations、risks、nextAction 四个字段，"
+                + "不得添加 orderFacts、analysis 等额外字段；不得输出 Markdown。"
+                + "recommendations 最多 3 项，每项提示词保持简洁。";
     }
 
     private Manifest manifest(AiSkillVersion version) {

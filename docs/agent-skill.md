@@ -40,6 +40,8 @@
 
 整理阶段采用两阶段链路：第一阶段真实模型只负责按白名单调用工具；第二阶段不再暴露工具，只把真实工具结果交给模型整理为固定 JSON，并使用完整示例约束字段。规则降级会按当前订单标题、品牌、描述、要求与风格关键词匹配，而不是默认取第一条二次元线路。
 
+Skill 结构化输出较长，全局 Chat `max-output-tokens` 默认提高到 4096，避免 `recommendations` 在 JSON 中途被截断；第一阶段系统指令同时限制根对象只允许 `summary / recommendations / risks / nextAction`，防止输出无关的大型 `orderFacts` 浪费 Token。
+
 ## 版本与执行约束
 
 - 编辑已发布 Skill 会创建新草稿版本，线上 `published_version` 保持不变；发布后才切换线上版本。
