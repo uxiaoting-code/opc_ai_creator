@@ -145,13 +145,45 @@ public class AgentSkillRuntimeService {
                     plan = parsePlan(raw);
                     reply = plan.path("summary").asText("已生成创作方案，请确认后创建任务。");
                 } catch (Exception firstError) {
-                    // 某些兼容 OpenAI 的模型会把工具调用和最终 JSON 混在一起或截断。
-                    // 再要求一次纯 JSON；仍失败时降级为规则方案并明确标记，而不是抛出解析异常。
+                    // 标准两阶段：第一阶段模型调用真实工具；第二阶段不再暴露工具，
+                    // 把真实工具结果交给同模型整理为 JSON，避免空手重写或再次调用工具。
                     try {
-                        String repaired = assistant.chat(
-                                "上一次输出不是完整合法的 JSON。不要调用工具，"
-                                        + "只输出 JSON 对象，字段必须包含 summary、recommendations、"
-                                        + "risks、nextAction。");
+                        var evidenceLogs = toolLogRepository
+                                .findBySessionIdAndUserIdOrderByIdAsc(run.getId(), userId);
+                        AgentSkillAssistant finalizer = AiServices.builder(AgentSkillAssistant.class)
+                                .chatModel(resolved.model())
+                                .systemMessage("""
+                                        你是结构化方案整理器。只能依据提供的真实工具结果生成 JSON，
+                                        不得编造订单、风格或模型；不得输出 Markdown。
+                                        必须严格返回以下形状，不能改字段名：
+                                        {
+                                          "summary": "方案摘要",
+                                          "recommendations": [{
+                                            "title": "方案标题",
+                                            "styleId": 1,
+                                            "styleCode": "从风格工具结果复制",
+                                            "providerConfigId": 2,
+                                            "prompt": "完整中文提示词",
+                                            "negativePrompt": "负面词",
+                                            "reason": "推荐理由"
+                                          }],
+                                          "risks": [],
+                                          "nextAction": "CONFIRM_GENERATE"
+                                        }
+                                        根对象必须包含 recommendations 数组，至少 1 项。
+                                        """)
+                                .build();
+                        StringBuilder repairPayload = new StringBuilder();
+                        repairPayload.append("用户任务：").append(request.message().trim()).append('\n');
+                        if (request.orderId() != null) {
+                            repairPayload.append("当前订单 ID：").append(request.orderId()).append('\n');
+                        }
+                        repairPayload.append("真实工具返回：\n");
+                        for (var log : evidenceLogs) {
+                            repairPayload.append("- ").append(log.getToolName()).append(": ")
+                                    .append(truncate(log.getOutputJson(), 6000)).append('\n');
+                        }
+                        String repaired = finalizer.chat(repairPayload.toString());
                         plan = parsePlan(repaired);
                         reply = plan.path("summary").asText("已生成创作方案，请确认后创建任务。");
                     } catch (Exception secondError) {
@@ -251,9 +283,19 @@ public class AgentSkillRuntimeService {
         List<AiModelOptionResponse> models = providerRepository
                 .findByTypeAndOnlineTrueAndDeletedFalseOrderBySortOrderAscIdAsc("IMAGE")
                 .stream().map(AiModelOptionResponse::from).toList();
-        Skill style = styles.isEmpty() ? null : styles.get(0);
+        String orderContext = message;
+        if (currentWork.order() != null) {
+            var order = currentWork.order();
+            orderContext += " " + nullSafe(order.title()) + " " + nullSafe(order.brandName())
+                    + " " + nullSafe(order.description()) + " "
+                    + String.join(" ", order.requirements() == null ? List.of() : order.requirements());
+        }
+        Skill style = bestStyle(styles, orderContext);
         AiModelOptionResponse model = models.isEmpty() ? null : models.get(0);
-        String prompt = message + (style == null ? "" : "，" + style.getScene());
+        String basePrompt = currentWork.order() == null
+                ? message
+                : currentWork.order().title() + "，" + currentWork.order().description();
+        String prompt = basePrompt + (style == null ? "" : "，" + style.getScene());
         Map<String, Object> recommendation = new LinkedHashMap<>();
         recommendation.put("title", style == null ? "图片创作方案" : style.getName());
         recommendation.put("styleId", style == null ? null : style.getId());
@@ -265,7 +307,8 @@ public class AgentSkillRuntimeService {
         recommendation.put("prompt", prompt);
         recommendation.put("negativePrompt", style == null ? null : style.getNegativePrompt());
         recommendation.put("params", Map.of("width", 1024, "height", 1024));
-        recommendation.put("reason", "根据当前可用图片风格和模型生成的 Mock 演示方案");
+        recommendation.put("reason", "本地规则根据订单内容匹配「"
+                + (style == null ? "图片方案" : style.getName()) + "」风格与当前可用模型");
         Map<String, Object> plan = new LinkedHashMap<>();
         plan.put("orderId", orderId != null ? orderId : currentWork.order() == null
                 ? null : currentWork.order().id());
@@ -274,6 +317,48 @@ public class AgentSkillRuntimeService {
         plan.put("risks", List.of("当前使用 Mock 模型，提示词仅用于联调演示"));
         plan.put("nextAction", "CONFIRM_GENERATE");
         return plan;
+    }
+
+    private Skill bestStyle(List<Skill> styles, String context) {
+        if (styles.isEmpty()) return null;
+        String text = nullSafe(context).toLowerCase();
+        Skill best = styles.get(0);
+        int bestScore = Integer.MIN_VALUE;
+        for (Skill style : styles) {
+            String code = nullSafe(style.getCode()).toLowerCase();
+            String meta = (nullSafe(style.getName()) + " " + nullSafe(style.getScene())
+                    + " " + nullSafe(style.getDescription())).toLowerCase();
+            int score = 0;
+            if (code.contains("anime") || meta.contains("二次元") || meta.contains("动漫")) {
+                score += keywordScore(text, "二次元", "动漫", "插画", "头像", "立绘", "角色", "同人");
+            }
+            if (code.contains("real") || meta.contains("写实") || meta.contains("摄影")) {
+                score += keywordScore(text, "写实", "摄影", "真人", "模特", "上身", "女装", "人像", "产品");
+            }
+            if (code.contains("ecommerce") || meta.contains("电商") || meta.contains("海报")) {
+                score += 2 + keywordScore(text, "商品", "主图", "电商", "海报", "促销", "礼盒", "品牌", "封面");
+            }
+            if (code.contains("guofeng") || meta.contains("国风") || meta.contains("水墨")) {
+                score += keywordScore(text, "国风", "水墨", "国潮", "文创", "东方");
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = style;
+            }
+        }
+        return best;
+    }
+
+    private static int keywordScore(String text, String... keywords) {
+        int score = 0;
+        for (String keyword : keywords) {
+            if (text.contains(keyword)) score += 2;
+        }
+        return score;
+    }
+
+    private static String nullSafe(String value) {
+        return value == null ? "" : value;
     }
 
     private JsonNode parsePlan(String raw) throws Exception {
