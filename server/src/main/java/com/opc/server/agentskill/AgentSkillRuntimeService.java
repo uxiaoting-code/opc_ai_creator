@@ -117,6 +117,7 @@ public class AgentSkillRuntimeService {
             ResolvedChatModel resolved = chatModelFactory.resolve(request.providerConfigId());
             JsonNode plan;
             String reply;
+            boolean effectiveMock = resolved.mock();
             if (resolved.mock()) {
                 Map<String, Object> mockPlan = mockPlan(userId, request.message().trim(),
                         request.orderId());
@@ -140,8 +141,33 @@ public class AgentSkillRuntimeService {
                 String userPayload = request.message().trim()
                         + (request.orderId() == null ? "" : "\n当前 orderId=" + request.orderId());
                 String raw = assistant.chat(userPayload);
-                plan = parsePlan(raw);
-                reply = plan.path("summary").asText("已生成创作方案，请确认后创建任务。");
+                try {
+                    plan = parsePlan(raw);
+                    reply = plan.path("summary").asText("已生成创作方案，请确认后创建任务。");
+                } catch (Exception firstError) {
+                    // 某些兼容 OpenAI 的模型会把工具调用和最终 JSON 混在一起或截断。
+                    // 再要求一次纯 JSON；仍失败时降级为规则方案并明确标记，而不是抛出解析异常。
+                    try {
+                        String repaired = assistant.chat(
+                                "上一次输出不是完整合法的 JSON。不要调用工具，"
+                                        + "只输出 JSON 对象，字段必须包含 summary、recommendations、"
+                                        + "risks、nextAction。");
+                        plan = parsePlan(repaired);
+                        reply = plan.path("summary").asText("已生成创作方案，请确认后创建任务。");
+                    } catch (Exception secondError) {
+                        effectiveMock = true;
+                        Map<String, Object> fallback = mockPlan(
+                                userId, request.message().trim(), request.orderId());
+                        fallback.put("fallbackReason",
+                                "真实模型未返回可解析 JSON：" + safeMessage(secondError));
+                        plan = objectMapper.valueToTree(fallback);
+                        reply = "真实模型没有返回可解析方案，已用本地规则生成降级方案；"
+                                + "请确认后生成，或切换支持工具调用/JSON 输出的 Chat 模型重试。";
+                        run.setErrorMsg(truncate(
+                                "模型 JSON 解析失败并规则降级：" + safeMessage(firstError),
+                                1000));
+                    }
+                }
             }
             long elapsed = System.currentTimeMillis() - start;
             var toolLogs = toolLogRepository
@@ -154,7 +180,7 @@ public class AgentSkillRuntimeService {
             runRepository.save(run);
             return new AgentSkillRunResponse(
                     run.getRunNo(), definition.getCode(), definition.getName(),
-                    version.getVersionNo(), run.getStatus(), resolved.mock(),
+                    version.getVersionNo(), run.getStatus(), effectiveMock,
                     resolved.provider(), resolved.modelName(), reply, plan,
                     toolCalls, trace, elapsed);
         } catch (BizException error) {
