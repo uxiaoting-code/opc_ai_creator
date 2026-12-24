@@ -57,6 +57,7 @@ Harness 编排、知识库和运营配置。
 - **MCP 接入**：标准 Streamable HTTP / 旧 SSE / STDIO Client，支持 initialize、分页发现工具、启停、试调用、AI 动态工具调用与编排/调试真实执行
 - **默认真实 MCP**：启动时自动接入公开只读 DeepWiki MCP（可用 `OPC_MCP_DEEPWIKI_ENABLED=false` 关闭）
 - **对外 MCP Server**：`POST /mcp` 提供用户隔离的只读订单、线路、模型、任务和作品查询；App「我的 → 开发者接入」创建 PAT
+- **新 Agent Skill**：独立版本化任务方法包，首个「商单视觉导演」可读取订单和创作预设，输出方案并在用户确认后调用 Harness
 - **知识库**：文本 / 文件 / URL / API 同步、分段、检索测试、绑定智能体
 - **素材库后台**：分类、多级标签、检索、版本
 - **算力与运营**：算力流水、账单、充值/退款、数据概览、算力统计、TOP 用户

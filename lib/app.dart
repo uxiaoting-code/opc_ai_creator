@@ -9,6 +9,7 @@ import 'creator_flow/creator_model_provider.dart';
 import 'creator_flow/creator_wallet_provider.dart';
 import 'creator_flow/data/creator_ai_repository.dart';
 import 'creator_flow/data/creator_access_token_repository.dart';
+import 'creator_flow/data/creator_agent_skill_repository.dart';
 import 'creator_flow/creator_router.dart';
 import 'creator_flow/data/creator_model_repository.dart';
 import 'creator_flow/data/creator_wallet_repository.dart';
@@ -75,6 +76,7 @@ class _OpcAppState extends State<OpcApp> {
   late final CreatorRouter _appRouter = CreatorRouter(widget.authProvider);
   late final CreatorAiRepository _creatorAiRepository;
   late final CreatorAccessTokenRepository _accessTokenRepository;
+  late final CreatorAgentSkillRepository _agentSkillRepository;
 
   @override
   void initState() {
@@ -82,6 +84,7 @@ class _OpcAppState extends State<OpcApp> {
     _creatorAiRepository =
         widget.creatorAiRepository ?? CreatorAiRepository(widget.apiClient);
     _accessTokenRepository = CreatorAccessTokenRepository(widget.apiClient);
+    _agentSkillRepository = CreatorAgentSkillRepository(widget.apiClient);
   }
 
   @override
@@ -128,6 +131,9 @@ class _OpcAppState extends State<OpcApp> {
         Provider<CreatorAiRepository>.value(value: _creatorAiRepository),
         Provider<CreatorAccessTokenRepository>.value(
           value: _accessTokenRepository,
+        ),
+        Provider<CreatorAgentSkillRepository>.value(
+          value: _agentSkillRepository,
         ),
       ],
       child: Consumer<ThemeProvider>(

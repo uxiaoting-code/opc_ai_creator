@@ -1,0 +1,281 @@
+package com.opc.server.agentskill;
+
+import com.opc.server.ai.langchain.AgentSkillAssistant;
+import com.opc.server.ai.langchain.ChatModelFactory;
+import com.opc.server.ai.langchain.ResolvedChatModel;
+import com.opc.server.common.BizException;
+import com.opc.server.common.ErrorCode;
+import com.opc.server.dto.AgentSkillConfirmRequest;
+import com.opc.server.dto.AgentSkillOptionResponse;
+import com.opc.server.dto.AgentSkillRunRequest;
+import com.opc.server.dto.AgentSkillRunResponse;
+import com.opc.server.dto.AiModelOptionResponse;
+import com.opc.server.dto.TaskResponse;
+import com.opc.server.entity.AiSkillDefinition;
+import com.opc.server.entity.AiSkillRun;
+import com.opc.server.entity.AiSkillVersion;
+import com.opc.server.entity.Skill;
+import com.opc.server.entity.enums.SkillType;
+import com.opc.server.entity.enums.TaskType;
+import com.opc.server.harness.HarnessService;
+import com.opc.server.repository.AiProviderConfigRepository;
+import com.opc.server.repository.AiSkillDefinitionRepository;
+import com.opc.server.repository.AiSkillRunRepository;
+import com.opc.server.repository.AiSkillVersionRepository;
+import com.opc.server.repository.AiToolCallLogRepository;
+import com.opc.server.repository.SkillRepository;
+import com.opc.server.service.OrderService;
+import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.tool.ToolArgumentsErrorHandler;
+import dev.langchain4j.service.tool.ToolExecutionErrorHandler;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/** 新 Agent Skill 的真实运行、结构化方案和确认生成闭环。 */
+@Service
+public class AgentSkillRuntimeService {
+
+    private final AiSkillDefinitionRepository definitionRepository;
+    private final AiSkillVersionRepository versionRepository;
+    private final AiSkillRunRepository runRepository;
+    private final AiToolCallLogRepository toolLogRepository;
+    private final OrderService orderService;
+    private final SkillRepository styleRepository;
+    private final AiProviderConfigRepository providerRepository;
+    private final HarnessService harnessService;
+    private final ChatModelFactory chatModelFactory;
+    private final ObjectMapper objectMapper;
+
+    public AgentSkillRuntimeService(
+            AiSkillDefinitionRepository definitionRepository,
+            AiSkillVersionRepository versionRepository,
+            AiSkillRunRepository runRepository,
+            AiToolCallLogRepository toolLogRepository,
+            OrderService orderService,
+            SkillRepository styleRepository,
+            AiProviderConfigRepository providerRepository,
+            HarnessService harnessService,
+            ChatModelFactory chatModelFactory,
+            ObjectMapper objectMapper) {
+        this.definitionRepository = definitionRepository;
+        this.versionRepository = versionRepository;
+        this.runRepository = runRepository;
+        this.toolLogRepository = toolLogRepository;
+        this.orderService = orderService;
+        this.styleRepository = styleRepository;
+        this.providerRepository = providerRepository;
+        this.harnessService = harnessService;
+        this.chatModelFactory = chatModelFactory;
+        this.objectMapper = objectMapper;
+    }
+
+    @Transactional(readOnly = true)
+    public List<AgentSkillOptionResponse> listPublished() {
+        return definitionRepository.findByStatusOrderByIdAsc("PUBLISHED").stream()
+                .map(item -> new AgentSkillOptionResponse(
+                        item.getId(), item.getCode(), item.getName(), item.getCategory(),
+                        item.getDescription(), item.getIcon(), item.getCurrentVersion(),
+                        item.getStatus()))
+                .toList();
+    }
+
+    @Transactional
+    public AgentSkillRunResponse run(Long userId, String code, AgentSkillRunRequest request) {
+        AiSkillDefinition definition = definitionRepository.findByCode(code)
+                .filter(item -> "PUBLISHED".equals(item.getStatus()))
+                .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "Agent Skill 未发布或不存在"));
+        AiSkillVersion version = versionRepository
+                .findBySkillIdAndVersionNo(definition.getId(), definition.getCurrentVersion())
+                .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "Agent Skill 版本不存在"));
+        Manifest manifest = manifest(version);
+
+        AiSkillRun run = runRepository.save(AiSkillRun.builder()
+                .runNo("asr_" + UUID.randomUUID().toString().replace("-", ""))
+                .userId(userId).sessionNo(request.sessionNo())
+                .skillCode(code).skillVersion(version.getVersionNo())
+                .orderId(request.orderId()).status("RUNNING")
+                .inputMessage(request.message().trim()).build());
+        long start = System.currentTimeMillis();
+        try {
+            ResolvedChatModel resolved = chatModelFactory.resolve(request.providerConfigId());
+            JsonNode plan;
+            String reply;
+            if (resolved.mock()) {
+                Map<String, Object> mockPlan = mockPlan(userId, request.message().trim(),
+                        request.orderId());
+                plan = objectMapper.valueToTree(mockPlan);
+                reply = "已生成创作方案（Mock 模型演示），请确认后创建任务。";
+            } else {
+                AgentSkillToolProvider tools = new AgentSkillToolProvider(
+                        userId, run.getId(), Set.copyOf(manifest.allowedTools()),
+                        orderService, styleRepository, providerRepository,
+                        toolLogRepository, objectMapper);
+                AgentSkillAssistant assistant = AiServices.builder(AgentSkillAssistant.class)
+                        .chatModel(resolved.model())
+                        .systemMessage(systemMessage(version.getInstructionsMd(), manifest))
+                        .toolProvider(tools)
+                        .toolArgumentsErrorHandler(ToolArgumentsErrorHandler.sendExceptionMessageToLlm())
+                        .toolExecutionErrorHandler(ToolExecutionErrorHandler.failInvocationUnlessVisibleToLlm())
+                        .build();
+                String userPayload = request.message().trim()
+                        + (request.orderId() == null ? "" : "\n当前 orderId=" + request.orderId());
+                String raw = assistant.chat(userPayload);
+                plan = parsePlan(raw);
+                reply = plan.path("summary").asText("已生成创作方案，请确认后创建任务。");
+            }
+            long elapsed = System.currentTimeMillis() - start;
+            long toolCalls = toolLogRepository.countBySessionIdAndUserId(run.getId(), userId);
+            run.setPlanJson(objectMapper.writeValueAsString(plan));
+            run.setStatus("WAITING_CONFIRMATION");
+            run.setElapsedMs(elapsed);
+            runRepository.save(run);
+            return new AgentSkillRunResponse(
+                    run.getRunNo(), definition.getCode(), definition.getName(),
+                    version.getVersionNo(), run.getStatus(), resolved.mock(),
+                    resolved.provider(), resolved.modelName(), reply, plan, toolCalls, elapsed);
+        } catch (Exception error) {
+            run.setStatus("FAILED");
+            run.setErrorMsg(truncate(safeMessage(error), 1000));
+            run.setElapsedMs(System.currentTimeMillis() - start);
+            runRepository.save(run);
+            throw new BizException(ErrorCode.AI_PROVIDER_RESPONSE_INVALID,
+                    "Agent Skill 运行失败：" + safeMessage(error));
+        }
+    }
+
+    @Transactional
+    public TaskResponse confirm(Long userId, String runNo, AgentSkillConfirmRequest request) {
+        AiSkillRun run = runRepository.findByRunNoAndUserId(runNo, userId)
+                .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "Skill 运行记录不存在"));
+        if ("SUCCEEDED".equals(run.getStatus()) && run.getResultTaskId() != null) {
+            return TaskResponse.from(harnessService.getTask(userId, run.getResultTaskId()));
+        }
+        if (!"WAITING_CONFIRMATION".equals(run.getStatus())) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "当前 Skill 运行状态不能确认生成");
+        }
+        AiSkillDefinition definition = definitionRepository.findByCode(run.getSkillCode())
+                .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "Skill 不存在"));
+        AiSkillVersion version = versionRepository
+                .findBySkillIdAndVersionNo(definition.getId(), run.getSkillVersion())
+                .orElseThrow(() -> new BizException(ErrorCode.BAD_REQUEST, "Skill 版本不存在"));
+        Manifest manifest = manifest(version);
+        if (!manifest.allowedActions().contains("CREATE_IMAGE_TASK")) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "当前 Skill 未授权创建图片任务");
+        }
+        var task = harnessService.createTask(
+                userId, TaskType.TEXT_TO_IMAGE, request.styleId(),
+                request.prompt().trim(), trimToNull(request.negativePrompt()),
+                trimToNull(request.refImageUrl()), run.getOrderId(),
+                request.providerConfigId(), request.params() == null ? Map.of() : request.params());
+        run.setResultTaskId(task.getId());
+        run.setStatus("SUCCEEDED");
+        runRepository.save(run);
+        return TaskResponse.from(task);
+    }
+
+    private Map<String, Object> mockPlan(Long userId, String message, Long orderId) {
+        var currentWork = orderService.getCurrentWork(userId);
+        List<Skill> styles = styleRepository
+                .findByStatusAndTypeOrderBySortOrderAscIdAsc(1, SkillType.TEXT_TO_IMAGE);
+        List<AiModelOptionResponse> models = providerRepository
+                .findByTypeAndOnlineTrueAndDeletedFalseOrderBySortOrderAscIdAsc("IMAGE")
+                .stream().map(AiModelOptionResponse::from).toList();
+        Skill style = styles.isEmpty() ? null : styles.get(0);
+        AiModelOptionResponse model = models.isEmpty() ? null : models.get(0);
+        String prompt = message + (style == null ? "" : "，" + style.getScene());
+        Map<String, Object> recommendation = new LinkedHashMap<>();
+        recommendation.put("title", style == null ? "图片创作方案" : style.getName());
+        recommendation.put("styleId", style == null ? null : style.getId());
+        recommendation.put("styleCode", style == null ? null : style.getCode());
+        recommendation.put("providerConfigId", model == null ? null : model.id());
+        recommendation.put("mediaType", "IMAGE");
+        recommendation.put("prompt", prompt);
+        recommendation.put("negativePrompt", style == null ? null : style.getNegativePrompt());
+        recommendation.put("params", Map.of("width", 1024, "height", 1024));
+        recommendation.put("reason", "根据当前可用图片风格和模型生成的 Mock 演示方案");
+        Map<String, Object> plan = new LinkedHashMap<>();
+        plan.put("orderId", orderId != null ? orderId : currentWork.order() == null
+                ? null : currentWork.order().id());
+        plan.put("summary", "已结合当前工作和可用创作风格生成图片方案");
+        plan.put("recommendations", List.of(recommendation));
+        plan.put("risks", List.of("当前使用 Mock 模型，提示词仅用于联调演示"));
+        plan.put("nextAction", "CONFIRM_GENERATE");
+        return plan;
+    }
+
+    private JsonNode parsePlan(String raw) throws Exception {
+        if (raw == null || raw.isBlank()) throw new IllegalArgumentException("模型没有返回方案");
+        String value = raw.trim();
+        if (value.startsWith("```")) {
+            value = value.replaceFirst("^```(?:json)?\\s*", "")
+                    .replaceFirst("\\s*```$", "");
+        }
+        int start = value.indexOf('{');
+        int end = value.lastIndexOf('}');
+        if (start >= 0 && end > start) value = value.substring(start, end + 1);
+        JsonNode plan = objectMapper.readTree(value);
+        if (!plan.isObject() || !plan.path("recommendations").isArray()
+                || plan.path("recommendations").isEmpty()) {
+            throw new IllegalArgumentException("模型返回的方案缺少 recommendations");
+        }
+        return plan;
+    }
+
+    private String systemMessage(String instructions, Manifest manifest) {
+        return instructions + "\n\n允许的旧创作风格 code：" + manifest.allowedStyles()
+                + "\n只能使用已授权工具：" + manifest.allowedTools()
+                + "\n最终只输出一个 JSON 对象，必须包含 summary、recommendations、risks、nextAction；"
+                + "不得输出 Markdown。";
+    }
+
+    private Manifest manifest(AiSkillVersion version) {
+        try {
+            JsonNode node = objectMapper.readTree(version.getManifestJson());
+            List<String> tools = strings(node.path("allowedTools"));
+            List<String> styles = strings(node.path("allowedStyles"));
+            List<String> actions = strings(node.path("allowedActions"));
+            int maxRounds = node.path("maxRounds").asInt(6);
+            int timeout = node.path("timeoutSeconds").asInt(60);
+            return new Manifest(tools, styles, actions, maxRounds, timeout);
+        } catch (Exception e) {
+            throw new BizException(ErrorCode.BAD_REQUEST, "Skill Manifest 损坏");
+        }
+    }
+
+    private static List<String> strings(JsonNode node) {
+        List<String> result = new ArrayList<>();
+        if (node != null && node.isArray()) {
+            for (JsonNode item : node) if (item.isString()) result.add(item.asText());
+        }
+        return result;
+    }
+
+    private static String safeMessage(Throwable error) {
+        return error.getMessage() == null || error.getMessage().isBlank()
+                ? error.getClass().getSimpleName() : error.getMessage();
+    }
+
+    private static String truncate(String value, int max) {
+        return value == null || value.length() <= max ? value : value.substring(0, max);
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) return null;
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private record Manifest(List<String> allowedTools, List<String> allowedStyles,
+                            List<String> allowedActions, int maxRounds, int timeoutSeconds) {
+    }
+}

@@ -405,6 +405,38 @@ class _CreateHomePageState extends State<CreateHomePage> {
                   hasOrder: order != null,
                   onTap: () => context.push('/ai/assistant'),
                 ),
+                const SizedBox(height: 10),
+                GlassPanel(
+                  onTap: () => context.push('/ai/skills'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.auto_fix_high_rounded,
+                        color: AppColors.gold,
+                      ),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('AI 技能'),
+                            SizedBox(height: 2),
+                            Text('商单视觉导演：读取订单与风格，生成方案后确认创作'),
+                          ],
+                        ),
+                      ),
+                      const Icon(
+                        Icons.arrow_forward_rounded,
+                        color: AppColors.sage,
+                        size: 18,
+                      ),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 16),
                 _QuickEntries(
                   onCourse: () => context.go('/course'),

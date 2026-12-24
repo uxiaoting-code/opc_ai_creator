@@ -1,0 +1,62 @@
+# OPC Agent Skill 第一版
+
+## 概念边界
+
+- 旧 `t_skill`：保持原表、原语义不变，只作为图片/视频/音频的“创作预设”。
+- 新 Agent Skill：独立的 `t_ai_skill_*` 体系，表示一套任务方法、工具白名单、可调用创作预设、可执行动作和版本。
+- 新 Skill 不再使用节点 DAG；工具由模型在允许的白名单内自主调用。
+
+## 数据表
+
+- `t_ai_skill_definition`：Skill 基本信息、发布状态和当前版本。
+- `t_ai_skill_version`：不可变版本快照，包含 `instructions_md` 和 `manifest_json`。
+- `t_ai_skill_run`：一次运行、结构化方案、确认结果及生成任务 ID。
+
+## 用户端接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/ai/skills` | 已发布 Agent Skill 列表 |
+| POST | `/api/ai/skills/{code}/run` | 运行 Skill，返回结构化方案并停在待确认 |
+| POST | `/api/ai/skills/runs/{runNo}/confirm` | 用户确认后调用现有 Harness 创建任务；重复确认幂等 |
+
+## 管理端接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/admin/ai-skills` | Skill 列表及当前版本 |
+| POST | `/api/admin/ai-skills` | 创建草稿与版本 1 |
+| PUT | `/api/admin/ai-skills/{id}` | 保存新版本，状态回到 DRAFT |
+| POST | `/api/admin/ai-skills/{id}/publish` | 发布当前版本 |
+| POST | `/api/admin/ai-skills/{id}/offline` | 下线 |
+
+## 首个 Skill：商单视觉导演
+
+`order-visual-director` 的流程：
+
+```text
+读取当前订单
+→ 查询订单详情
+→ 查询旧 t_skill 创作预设
+→ 查询已上架 IMAGE 模型
+→ 输出结构化图片创作方案
+→ 用户点击确认
+→ Harness 创建图片任务
+```
+
+Manifest 允许工具：
+
+```text
+get_current_work
+get_order_detail
+list_available_styles
+list_available_models
+```
+
+Manifest 允许动作只有 `CREATE_IMAGE_TASK`，并且必须由用户确认后执行。模型不能直接操作数据库、钱包、接单或提交审核。
+
+## 真实与 Mock
+
+- 真实 Chat 模型：LangChain4j 根据 Skill instructions 和工具白名单调用工具，输出 JSON 方案。
+- Mock 模型：使用相同响应结构生成离线演示方案，不伪装成真实模型；UI 会显示 Mock 标记。
+- 确认阶段无论真实还是 Mock，都调用同一个 `HarnessService.createTask`，走原扣费、状态机和调度链路。

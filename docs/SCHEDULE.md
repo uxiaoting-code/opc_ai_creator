@@ -251,6 +251,9 @@
 - [x] MCP Streamable HTTP/旧 SSE 传输改用 `HttpURLConnection`，避开当前 Windows/JDK 的 HttpClient 自管道兼容问题。
 - [x] OPC 对外只读 MCP Server：新增 `/mcp` Streamable HTTP、PAT 令牌（只存哈希）、5 类只读 Scope、8 个用户隔离工具、限流和调用审计。
 - [x] Flutter「我的 → 开发者接入」支持创建/复制/吊销只读 PAT，页面不可执行任何写操作。
+- [x] 新 Agent Skill 第一版：独立 `t_ai_skill_*`、版本/Manifest/工具白名单、真实 LangChain 工具调用、Mock 演示、运行记录。
+- [x] 首个“商单视觉导演” Skill：读取订单/创作预设/模型，输出结构化方案，用户确认后调用 Harness；旧 `t_skill` 名称与语义保持不变。
+- [x] Flutter 创作首页新增「AI 技能」入口，支持选择技能、运行方案和确认生成。
 - [ ] 完成 P0-11 最终端到端复验。
 
 ### D.1 P0 状态一致性整改（2026-11-05）
