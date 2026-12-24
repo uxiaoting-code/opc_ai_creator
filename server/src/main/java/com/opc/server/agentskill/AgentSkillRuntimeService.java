@@ -11,6 +11,7 @@ import com.opc.server.dto.AgentSkillOptionResponse;
 import com.opc.server.dto.AgentSkillRunRequest;
 import com.opc.server.dto.AgentSkillRunResponse;
 import com.opc.server.dto.AiModelOptionResponse;
+import com.opc.server.dto.OrderDetailResponse;
 import com.opc.server.dto.TaskResponse;
 import com.opc.server.entity.AiSkillDefinition;
 import com.opc.server.entity.AiSkillRun;
@@ -135,7 +136,8 @@ public class AgentSkillRuntimeService {
                         toolLogRepository, objectMapper);
                 AgentSkillAssistant assistant = AiServices.builder(AgentSkillAssistant.class)
                         .chatModel(resolved.model())
-                        .systemMessage(systemMessage(version.getInstructionsMd(), manifest))
+                        .systemMessage(systemMessage(
+                                version.getInstructionsMd(), manifest, run.getOrderId()))
                         .toolProviders(tools, new McpLangChainToolProvider(
                                 userId, run.getId(), mcpService, toolLogRepository,
                                 objectMapper, Set.copyOf(manifest.allowedTools())))
@@ -287,24 +289,24 @@ public class AgentSkillRuntimeService {
     }
 
     private Map<String, Object> mockPlan(Long userId, String message, Long orderId) {
-        var currentWork = orderService.getCurrentWork(userId);
         List<Skill> styles = styleRepository
                 .findByStatusAndTypeOrderBySortOrderAscIdAsc(1, SkillType.TEXT_TO_IMAGE);
         List<AiModelOptionResponse> models = providerRepository
                 .findByTypeAndOnlineTrueAndDeletedFalseOrderBySortOrderAscIdAsc("IMAGE")
                 .stream().map(AiModelOptionResponse::from).toList();
-        String orderContext = message;
-        if (currentWork.order() != null) {
-            var order = currentWork.order();
-            orderContext += " " + nullSafe(order.title()) + " " + nullSafe(order.brandName())
+        var selectedOrder = selectedOrder(userId, orderId);
+        String context = message;
+        String basePrompt = message;
+        if (selectedOrder != null) {
+            var order = selectedOrder.order();
+            context += " " + nullSafe(order.title()) + " " + nullSafe(order.brandName())
                     + " " + nullSafe(order.description()) + " "
-                    + String.join(" ", order.requirements() == null ? List.of() : order.requirements());
+                    + String.join(" ", order.requirements() == null
+                    ? List.of() : order.requirements());
+            basePrompt = order.title() + "，" + order.description();
         }
-        Skill style = bestStyle(styles, orderContext);
+        Skill style = bestStyle(styles, context);
         AiModelOptionResponse model = models.isEmpty() ? null : models.get(0);
-        String basePrompt = currentWork.order() == null
-                ? message
-                : currentWork.order().title() + "，" + currentWork.order().description();
         String prompt = basePrompt + (style == null ? "" : "，" + style.getScene());
         Map<String, Object> recommendation = new LinkedHashMap<>();
         recommendation.put("title", style == null ? "图片创作方案" : style.getName());
@@ -317,16 +319,29 @@ public class AgentSkillRuntimeService {
         recommendation.put("prompt", prompt);
         recommendation.put("negativePrompt", style == null ? null : style.getNegativePrompt());
         recommendation.put("params", Map.of("width", 1024, "height", 1024));
-        recommendation.put("reason", "本地规则根据订单内容匹配「"
-                + (style == null ? "图片方案" : style.getName()) + "」风格与当前可用模型");
+        recommendation.put("reason", "本地规则根据"
+                + (selectedOrder == null ? "用户需求和可用风格" : "所选商单和可用风格")
+                + "匹配「" + (style == null ? "图片方案" : style.getName()) + "」与当前可用模型");
         Map<String, Object> plan = new LinkedHashMap<>();
-        plan.put("orderId", orderId != null ? orderId : currentWork.order() == null
-                ? null : currentWork.order().id());
-        plan.put("summary", "已结合当前工作和可用创作风格生成图片方案");
+        plan.put("orderId", orderId);
+        plan.put("summary", selectedOrder == null
+                ? "已结合用户需求、可用创作风格和模型生成图片方案"
+                : "已结合所选商单、可用创作风格和模型生成图片方案");
         plan.put("recommendations", List.of(recommendation));
         plan.put("risks", List.of("当前使用 Mock 模型，提示词仅用于联调演示"));
         plan.put("nextAction", "CONFIRM_GENERATE");
         return plan;
+    }
+
+    private OrderDetailResponse selectedOrder(Long userId, Long orderId) {
+        if (orderId == null) {
+            return null;
+        }
+        try {
+            return orderService.getDetail(userId, orderId);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private Skill bestStyle(List<Skill> styles, String context) {
@@ -355,9 +370,17 @@ public class AgentSkillRuntimeService {
         return plan;
     }
 
-    private String systemMessage(String instructions, Manifest manifest) {
+    private String systemMessage(String instructions, Manifest manifest, Long selectedOrderId) {
+        String orderScope = selectedOrderId == null
+                ? "本轮没有选择商单。不得自动调用 get_current_work 或 get_order_detail "
+                + "来读取当前接单；请直接按用户原话自由创作。"
+                + "只有用户本轮明确要求参考某个商单时，才允许调用商单只读工具。"
+                : "用户本轮明确选择了商单 ID=" + selectedOrderId
+                + "，只可参考该商单；如需读取要求，调用 get_order_detail(orderId="
+                + selectedOrderId + ")，不要调用 get_current_work 或读取其他订单。";
         return instructions + "\n\n允许的旧创作风格 code：" + manifest.allowedStyles()
                 + "\n只能使用已授权工具：" + manifest.allowedTools()
+                + "\n本轮商单范围（优先于上面的固定执行步骤）：" + orderScope
                 + "\n最终只输出一个 JSON 对象，根对象只允许 summary、recommendations、risks、nextAction 四个字段，"
                 + "不得添加 orderFacts、analysis 等额外字段；不得输出 Markdown。"
                 + "recommendations 最多 3 项，每项提示词保持简洁。";

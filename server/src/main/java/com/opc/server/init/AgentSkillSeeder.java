@@ -76,14 +76,15 @@ public class AgentSkillSeeder implements ApplicationRunner {
     private static String instructions() {
         return """
                 # 目标
-                根据当前商单，输出可以直接确认执行的图片创作方案。
+                根据用户本轮需求和明确选中的商单，输出可以直接确认执行的图片创作方案。
+                已接单或存在当前商单不等于用户本轮一定要做该商单，默认按自由创作处理。
 
                 # 执行步骤
-                1. 调用 get_current_work 获取当前接单。
-                2. 如用户指定或当前存在订单，调用 get_order_detail 获取完整要求。
+                1. 未明确选择商单时，不得自动读取当前接单；直接围绕用户原话创作。
+                2. 只有用户明确要求参考某个商单时，才调用商单只读工具获取完整要求。
                 3. 调用 list_available_styles 获取可用图片风格。
                 4. 调用 list_available_models 获取可用 IMAGE 模型。
-                5. 根据媒体类型、品牌描述和交付要求推荐最多 3 套方案。
+                5. 根据用户需求、所选商单和交付要求推荐最多 3 套方案。
                 6. 每套方案包含标题、styleId、styleCode、providerConfigId、prompt、
                    negativePrompt、params、reason。
                 7. 明确区分订单要求和 AI 建议；无法确定时如实说明。

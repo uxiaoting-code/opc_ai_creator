@@ -9,7 +9,6 @@ import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../data/models/task_model.dart';
-import '../creator_flow_provider.dart';
 import '../data/creator_agent_skill_repository.dart';
 import '../data/creator_ai_repository.dart';
 import '../models/creator_ai.dart';
@@ -31,7 +30,8 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
       role: _AssistantRole.assistant,
       text:
           '我是 AI 创作助手。你可以随意描述任务，例如“参考最近商单做一张主图，'
-          '再用这张图生成1秒视频，同时查一下余额”。我会先给出计划，确认后自动执行。',
+          '再用这张图生成1秒视频，同时查一下余额”。接单不会锁定助手；'
+          '需要参考商单时再点“参考商单”。我会先给出计划，确认后自动执行。',
     ),
   ];
   String? _sessionNo;
@@ -67,17 +67,18 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
     super.dispose();
   }
 
-  int? get _orderId {
-    final work = context.read<CreatorFlowProvider>().workContext;
-    if (work?.canGenerate == true && work?.order != null) {
-      return work!.order!.id;
-    }
-    return null;
+  String get _contextLabel {
+    final order = _referenceOrder;
+    return order == null
+        ? '自由创作 · 接单状态不会锁定助手'
+        : '参考商单：${order.title}';
   }
 
-  String get _contextLabel {
-    final order = context.watch<CreatorFlowProvider>().currentOrder;
-    return order == null ? '自由创作' : '已绑定当前订单：${order.title}';
+  int? get _explicitAcceptedOrderId {
+    final order = _referenceOrder;
+    if (order == null) return null;
+    final status = order.acceptanceStatus.toUpperCase();
+    return status == 'ACCEPTED' || status == 'REJECTED' ? order.orderId : null;
   }
 
   Future<void> _loadOptions() async {
@@ -161,7 +162,7 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
     final result = await context.read<CreatorAgentSkillRepository>().run(
           code: code,
           message: text,
-          orderId: _orderId,
+          orderId: _explicitAcceptedOrderId,
           providerConfigId: _chatProviderId,
         );
     if (!mounted) return;
@@ -264,7 +265,6 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
     final result = await context.read<CreatorAiRepository>().assistant(
       message: text,
       sessionNo: _sessionNo,
-      orderId: _orderId,
       chatProviderConfigId: _chatProviderId,
       imageProviderConfigId: _imageProviderId,
       imageSkillId: _imageSkillId,
@@ -707,7 +707,7 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
       if (seen.add(order.orderId)) orders.add(order);
     }
     if (orders.isEmpty) {
-      _showError('还没有最近接单记录，可以先在接单大厅选择商单');
+      _showError('还没有可选商单，可以先在接单大厅找商单');
       return;
     }
     final selectedId = await showModalBottomSheet<int>(
@@ -973,7 +973,7 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
                           icon: Icons.receipt_long_outlined,
                           label: _referenceOrder == null
                               ? '参考商单'
-                              : '商单 ${_referenceOrder!.title}',
+                              : '参考 ${_referenceOrder!.title}',
                           active: _referenceOrder != null,
                           onTap: _openReferenceOrderPicker,
                         ),

@@ -1057,6 +1057,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 
 前端用它渲染模型选择、创作线路选择和“参考最近作品”选择器。
 
+`referenceOrderId` 只把用户主动选择的商单作为规划参考，不会自动把当前接单写入工作流。前端默认不发送 `orderId`；需要按某个商单要求规划时，由用户主动选择“参考商单”。
+
 ### 6.5.0.1 统一助手入口
 
 `POST /api/ai/assistant`
@@ -1113,7 +1115,7 @@ referenceOrderId      选中的最近商单
 约束：
 
 - `message` 最长 4000 字。
-- `providerConfigId` 可选；为空时使用 `opc.ai.langchain` 的全局配置。`orderId` 可选；已接单时会携带当前订单上下文，自由创作时为空。
+- `providerConfigId` 可选；为空时使用 `opc.ai.langchain` 的全局配置。`orderId` 只有在调用方明确选择商单时才携带；用户已接单不会自动锁定 AI 助手，默认仍为自由创作。
 - 会话按 `userId + sessionNo` 隔离。
 - 默认只保留最近 `memory-window` 条消息。
 
@@ -1198,6 +1200,7 @@ referenceOrderId      选中的最近商单
 `POST /api/ai/workflows/{workflowNo}/confirm`
 
 确认后依次执行图片任务、钱包查询和视频任务，图片结果会作为视频参考图。
+工作流只在调用方明确传 `orderId` 时绑定商单，并且只绑定媒体类型匹配的生成步骤；例如图片商单流程中额外生成的视频按自由创作执行。
 
 ### 6.6.3 查询和取消
 
@@ -1208,7 +1211,9 @@ POST /api/ai/workflows/{workflowNo}/cancel
 
 ### 6.6.4 边界
 
-- 已接单且可生成时绑定当前订单；未接单时自由创作。
+- 接单状态不会自动绑定 AI 助手；只有请求显式传入 `orderId` 时才绑定商单。
+- 商单上下文只作用于媒体类型匹配的步骤；不匹配的步骤按自由创作执行，避免图片订单阻塞视频步骤。
+- 单个任务创建失败使用独立事务，失败原因会持久化到步骤和工作流，不会整轮回滚后每 3 秒重复执行。
 - 步骤类型：CREATE_IMAGE、CREATE_VIDEO、CREATE_AUDIO、QUERY_WALLET、QUERY_ORDER、QUERY_TASK、SELECT_RECENT_WORK。
 - 视频步骤支持 durationSeconds，Mock 视频支持 1 秒；真实 Provider 能力单独校验。
 - 视频可通过 referenceFrom 引用新生成图片的 resultUrl，或引用 SELECT_RECENT_WORK 选中作品的 resourceUrl；独立步骤可并行执行。
@@ -1545,3 +1550,4 @@ M1/M3/M4 实现时至少准备：
 | 版本 | 日期 | 变更 |
 |---|---|---|
 | v1.8 | 2026-12-19 | 新增用户个人只读访问令牌（PAT）：创建、列表、吊销；用于外部 MCP Client 调用 `/mcp` |
+| v1.9 | 2026-12-25 | AI 助手默认自由创作，不再自动绑定当前接单；工作流仅绑定媒体类型匹配的商单步骤，并隔离任务创建事务以修复回滚死循环 |
