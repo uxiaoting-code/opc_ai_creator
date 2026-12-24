@@ -157,13 +157,20 @@ public class AgentSkillRuntimeService {
                     version.getVersionNo(), run.getStatus(), resolved.mock(),
                     resolved.provider(), resolved.modelName(), reply, plan,
                     toolCalls, trace, elapsed);
+        } catch (BizException error) {
+            run.setStatus("FAILED");
+            run.setErrorMsg(truncate(safeMessage(error), 1000));
+            run.setElapsedMs(System.currentTimeMillis() - start);
+            runRepository.save(run);
+            throw error;
         } catch (Exception error) {
             run.setStatus("FAILED");
             run.setErrorMsg(truncate(safeMessage(error), 1000));
             run.setElapsedMs(System.currentTimeMillis() - start);
             runRepository.save(run);
             throw new BizException(ErrorCode.AI_PROVIDER_RESPONSE_INVALID,
-                    "Agent Skill 运行失败：" + safeMessage(error));
+                    "Agent Skill 执行失败：" + safeMessage(error)
+                            + "。请检查所选 Chat 模型是否支持工具调用并返回 JSON。");
         }
     }
 

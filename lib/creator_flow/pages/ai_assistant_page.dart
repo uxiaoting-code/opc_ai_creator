@@ -1,13 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
+import '../../data/models/task_model.dart';
 import '../creator_flow_provider.dart';
+import '../data/creator_agent_skill_repository.dart';
 import '../data/creator_ai_repository.dart';
 import '../models/creator_ai.dart';
 import '../models/creator_workflow.dart';
@@ -44,6 +47,8 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
   int? _videoSkillId;
   int? _audioProviderId;
   int? _audioSkillId;
+  List<Map<String, dynamic>> _agentSkills = const [];
+  String? _selectedAgentSkillCode;
   CreatorAiRecentWork? _referenceWork;
   CreatorAiRecentOrder? _referenceOrder;
 
@@ -51,6 +56,7 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
   void initState() {
     super.initState();
     _loadOptions();
+    _loadAgentSkills();
   }
 
   @override
@@ -107,6 +113,24 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
     }
   }
 
+  Future<void> _loadAgentSkills() async {
+    try {
+      final skills = await context.read<CreatorAgentSkillRepository>().list();
+      if (mounted) setState(() => _agentSkills = skills);
+    } on ApiException {
+      // 技能目录不可用时不阻塞通用 AI 助手。
+    }
+  }
+
+  String get _agentSkillLabel {
+    final code = _selectedAgentSkillCode;
+    if (code == null) return '通用助手';
+    for (final skill in _agentSkills) {
+      if (skill['code'] == code) return skill['name'] as String? ?? code;
+    }
+    return code;
+  }
+
   Future<void> _send([String? preset]) async {
     final text = (preset ?? _input.text).trim();
     if (text.isEmpty || _sending) return;
@@ -118,12 +142,123 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
     _scrollToBottom();
 
     try {
-      await _sendAssistant(text);
+      if (_selectedAgentSkillCode == null) {
+        await _sendAssistant(text);
+      } else {
+        await _sendAgentSkill(text);
+      }
     } on ApiException catch (error) {
       _showError(error.message);
+    } catch (error) {
+      _showError('AI 助手执行失败：$error');
     } finally {
       if (mounted) setState(() => _sending = false);
     }
+  }
+
+  Future<void> _sendAgentSkill(String text) async {
+    final code = _selectedAgentSkillCode;
+    if (code == null) return;
+    final result = await context.read<CreatorAgentSkillRepository>().run(
+          code: code,
+          message: text,
+          orderId: _orderId,
+          providerConfigId: _chatProviderId,
+        );
+    if (!mounted) return;
+    setState(() {
+      _messages.add(
+        _AssistantMessage(
+          role: _AssistantRole.assistant,
+          text: result['reply'] as String? ?? '方案已生成',
+          mock: result['mock'] == true,
+          agentSkillRun: result,
+        ),
+      );
+    });
+    _scrollToBottom();
+  }
+
+  Future<void> _confirmAgentSkill(_AssistantMessage message) async {
+    final run = message.agentSkillRun;
+    if (run == null || _sending) return;
+    final plan = run['plan'] is Map
+        ? Map<String, dynamic>.from(run['plan'] as Map)
+        : <String, dynamic>{};
+    final list = (plan['recommendations'] as List? ?? const [])
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+    if (list.isEmpty) return _showError('技能方案中没有可执行推荐');
+    final item = list.first;
+    final styleId = (item['styleId'] as num?)?.toInt();
+    final modelId = (item['providerConfigId'] as num?)?.toInt();
+    if (styleId == null || modelId == null) {
+      return _showError('方案缺少可用风格或模型，请重新运行技能');
+    }
+    setState(() => _sending = true);
+    try {
+      final raw = await context.read<CreatorAgentSkillRepository>().confirm(
+            runNo: run['runNo'] as String,
+            styleId: styleId,
+            providerConfigId: modelId,
+            prompt: item['prompt'] as String? ?? '',
+            negativePrompt: item['negativePrompt'] as String?,
+            params: item['params'] is Map
+                ? Map<String, dynamic>.from(item['params'] as Map)
+                : null,
+          );
+      if (!mounted) return;
+      context.push('/result', extra: TaskModel.fromJson(raw));
+    } on ApiException catch (error) {
+      _showError(error.message);
+    } catch (error) {
+      _showError('确认生成失败：$error');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _openAgentSkillPicker() async {
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppColors.cream,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+          children: [
+            ListTile(
+              leading: const Icon(Icons.chat_bubble_outline_rounded),
+              title: const Text('通用助手'),
+              subtitle: const Text('自由对话，自动判断查询、创作计划等意图'),
+              trailing: _selectedAgentSkillCode == null
+                  ? const Icon(Icons.check_rounded, color: AppColors.sage)
+                  : null,
+              onTap: () => Navigator.pop(context, ''),
+            ),
+            ..._agentSkills.map((skill) => ListTile(
+                  leading: Text(
+                    skill['icon'] as String? ?? '✨',
+                    style: const TextStyle(fontSize: 22),
+                  ),
+                  title: Text(skill['name'] as String? ?? 'AI 技能'),
+                  subtitle: Text(skill['description'] as String? ?? ''),
+                  trailing: _selectedAgentSkillCode == skill['code']
+                      ? const Icon(Icons.check_rounded, color: AppColors.sage)
+                      : null,
+                  onTap: () =>
+                      Navigator.pop(context, skill['code'] as String),
+                )),
+          ],
+        ),
+      ),
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      _selectedAgentSkillCode = selected.isEmpty ? null : selected;
+    });
   }
 
   Future<void> _sendAssistant(String text) async {
@@ -804,6 +939,12 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
                       runSpacing: 7,
                       children: [
                         _ConfigChip(
+                          icon: Icons.auto_fix_high_rounded,
+                          label: '技能 $_agentSkillLabel',
+                          active: _selectedAgentSkillCode != null,
+                          onTap: _openAgentSkillPicker,
+                        ),
+                        _ConfigChip(
                           icon: Icons.image_outlined,
                           label:
                               '图片 ${_modelLabel(_options!.imageModels, _imageProviderId)}',
@@ -865,6 +1006,13 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
                     onCancel: () => _cancelWorkflow(message.workflow!),
                   );
                 }
+                if (message.agentSkillRun != null) {
+                  return _AgentSkillChatCard(
+                    run: message.agentSkillRun!,
+                    busy: _sending,
+                    onConfirm: () => _confirmAgentSkill(message),
+                  );
+                }
                 return _MessageBubble(message: message);
               },
             ),
@@ -885,12 +1033,14 @@ class _AssistantMessage {
     required this.text,
     this.mock = false,
     this.workflow,
+    this.agentSkillRun,
   });
 
   final _AssistantRole role;
   final String text;
   final bool mock;
   final CreatorAiWorkflow? workflow;
+  final Map<String, dynamic>? agentSkillRun;
 }
 
 class _AiGenerationSelection {
@@ -947,6 +1097,101 @@ class _AiGenerationSelection {
   }
 
   static const Object _unset = Object();
+}
+
+class _AgentSkillChatCard extends StatelessWidget {
+  const _AgentSkillChatCard({
+    required this.run,
+    required this.busy,
+    required this.onConfirm,
+  });
+
+  final Map<String, dynamic> run;
+  final bool busy;
+  final VoidCallback onConfirm;
+
+  @override
+  Widget build(BuildContext context) {
+    final plan = run['plan'] is Map
+        ? Map<String, dynamic>.from(run['plan'] as Map)
+        : <String, dynamic>{};
+    final recommendations = (plan['recommendations'] as List? ?? const [])
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+    final trace = (run['toolTrace'] as List? ?? const [])
+        .map((item) => item.toString())
+        .toList();
+    final first = recommendations.isEmpty ? null : recommendations.first;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        border: Border.all(color: AppColors.sage.withValues(alpha: 0.2)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.auto_fix_high_rounded, color: AppColors.gold),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  run['reply'] as String? ?? '技能方案已生成',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+              if (run['mock'] == true)
+                const Text(
+                  'Mock',
+                  style: TextStyle(fontSize: 10, color: AppColors.taupe),
+                ),
+            ],
+          ),
+          if (trace.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              '已调用：${trace.join(' → ')}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+          if (first != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              first['title'] as String? ?? '推荐方案',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: 5),
+            Text(first['prompt'] as String? ?? ''),
+            const SizedBox(height: 5),
+            Text(
+              '风格 ${first['styleName'] ?? first['styleCode'] ?? first['styleId'] ?? '自动'}'
+              ' · 模型 ${first['modelName'] ?? first['providerConfigId'] ?? '自动'}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if ((first['reason'] as String? ?? '').isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Text(
+                '理由：${first['reason']}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton(
+                onPressed: busy ? null : onConfirm,
+                child: Text(busy ? '处理中…' : '确认并生成'),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 class _ConfigChip extends StatelessWidget {
