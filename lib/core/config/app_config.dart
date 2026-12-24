@@ -237,6 +237,7 @@ class ApiEndpoints {
   static const String ordersCurrentWork = '/orders/my/current';
   static String orderDetail(int id) => '/orders/$id';
   static String orderAccept(int id) => '/orders/$id/accept';
+  static String orderAbandon(int id) => '/orders/$id/abandon';
 
   // --- 作品提交与审核 ---
   static const String submissions = '/submissions';

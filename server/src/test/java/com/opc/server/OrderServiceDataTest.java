@@ -93,6 +93,49 @@ class OrderServiceDataTest {
     }
 
     @Test
+    void abandonReleasesSlotAndAllowsAnotherOrder() {
+        MarketOrder first = saveOrder(
+                "MO-T-020", MediaType.IMAGE, 1, 0,
+                LocalDateTime.now().plusHours(2));
+        MarketOrder second = saveOrder(
+                "MO-T-021", MediaType.VIDEO, 2, 0,
+                LocalDateTime.now().plusHours(2));
+        orderService.acceptOrder(1L, first.getId());
+        assertThat(marketOrderRepository.findById(first.getId()).orElseThrow().getStatus())
+                .isEqualTo(MarketOrderStatus.COMPLETED);
+
+        var abandoned = orderService.abandonOrder(1L, first.getId());
+
+        assertThat(abandoned.status()).isEqualTo(AcceptanceStatus.CANCELLED);
+        MarketOrder released = marketOrderRepository.findById(first.getId()).orElseThrow();
+        assertThat(released.getTasksTaken()).isZero();
+        assertThat(released.getStatus()).isEqualTo(MarketOrderStatus.OPEN);
+        assertThat(orderService.acceptOrder(1L, second.getId()).acceptance().status())
+                .isEqualTo(AcceptanceStatus.ACCEPTED);
+        assertThatThrownBy(() -> orderService.acceptOrder(1L, first.getId()))
+                .isInstanceOf(BizException.class)
+                .extracting(ex -> ((BizException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.ORDER_ALREADY_ACCEPTED);
+    }
+
+    @Test
+    void submittedAcceptanceCannotBeAbandoned() {
+        MarketOrder order = saveOrder(
+                "MO-T-022", MediaType.IMAGE, 2, 0,
+                LocalDateTime.now().plusHours(2));
+        orderService.acceptOrder(1L, order.getId());
+        var acceptance = acceptanceRepository.findByOrderIdAndUserId(order.getId(), 1L)
+                .orElseThrow();
+        acceptance.setStatus(AcceptanceStatus.SUBMITTED);
+        acceptanceRepository.save(acceptance);
+
+        assertThatThrownBy(() -> orderService.abandonOrder(1L, order.getId()))
+                .isInstanceOf(BizException.class)
+                .extracting(ex -> ((BizException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.ORDER_STATUS_ILLEGAL);
+    }
+
+    @Test
     void rejectsSecondActiveOrder() {
         MarketOrder first = saveOrder("MO-T-005", MediaType.IMAGE, 5, 0, LocalDateTime.now().plusHours(2));
         MarketOrder second = saveOrder("MO-T-006", MediaType.VIDEO, 5, 0, LocalDateTime.now().plusHours(2));

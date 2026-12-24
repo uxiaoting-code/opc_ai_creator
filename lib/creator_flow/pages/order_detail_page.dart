@@ -24,6 +24,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
   CreatorOrderDetail? _detail;
   bool _loading = true;
   bool _accepting = false;
+  bool _abandoning = false;
   String? _error;
 
   int? get _id => int.tryParse(widget.orderId);
@@ -95,6 +96,47 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
         ..showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
       if (mounted) setState(() => _accepting = false);
+    }
+  }
+
+  Future<void> _abandon(CreatorOrder order) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('放弃这个订单？'),
+        content: const Text(
+          '放弃后会释放订单名额，并立即解除当前接单占用。'
+          '已经生成的素材会保留，但这个订单不能继续提交，之后也不能重新接同一订单。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('继续制作'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('确认放弃'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _abandoning = true);
+    try {
+      await _repository.abandon(order.id);
+      if (!mounted) return;
+      context.read<CreatorFlowProvider>().clearCurrentOrder();
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('已放弃接单，可以接新的订单')));
+      await _load();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _abandoning = false);
     }
   }
 
@@ -266,6 +308,20 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
             ],
           ),
         ),
+        if (acceptanceStatus == 'ACCEPTED' || acceptanceStatus == 'REJECTED')
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: _abandoning || _accepting
+                    ? null
+                    : () => _abandon(order),
+                icon: const Icon(Icons.link_off_rounded),
+                label: Text(_abandoning ? '正在放弃…' : '放弃接单'),
+              ),
+            ),
+          ),
         CreatorBottomAction(
           label: _accepting ? '接单中…' : buttonLabel,
           icon: accepted

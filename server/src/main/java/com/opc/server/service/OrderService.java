@@ -206,6 +206,26 @@ public class OrderService {
                 buildWorkbench(order, saved));
     }
 
+    /** 放弃尚未提交的接单，释放订单名额并解除当前工作阻塞。 */
+    @Transactional
+    public OrderAcceptanceResponse abandonOrder(Long userId, Long orderId) {
+        LocalDateTime now = LocalDateTime.now();
+        MarketOrder order = marketOrderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new BizException(ErrorCode.ORDER_NOT_FOUND));
+        OrderAcceptance acceptance = acceptanceRepository
+                .findByOrderIdAndUserId(orderId, userId)
+                .orElseThrow(() -> new BizException(ErrorCode.ORDER_ACCESS_DENIED));
+        if (acceptance.getStatus() != AcceptanceStatus.ACCEPTED
+                && acceptance.getStatus() != AcceptanceStatus.REJECTED) {
+            throw new BizException(ErrorCode.ORDER_STATUS_ILLEGAL,
+                    "只有制作中或驳回待修改的接单可以放弃；已提交作品请等待审核");
+        }
+        acceptance.setStatus(AcceptanceStatus.CANCELLED);
+        order.releaseOneSlot(now);
+        marketOrderRepository.save(order);
+        return OrderAcceptanceResponse.from(acceptanceRepository.save(acceptance));
+    }
+
     /** 工作台上下文。只有已接该订单的用户可以访问。 */
     @Transactional
     public WorkbenchContextResponse getWorkbench(Long userId, Long orderId) {
@@ -291,10 +311,15 @@ public class OrderService {
                 userId, RELEASABLE_STATUSES);
         boolean changed = false;
         for (OrderAcceptance acceptance : active) {
-            MarketOrder order = marketOrderRepository.findById(acceptance.getOrderId()).orElse(null);
+            MarketOrder order = marketOrderRepository
+                    .findByIdForUpdate(acceptance.getOrderId()).orElse(null);
             if (order == null || order.isExpired(now)
                     || order.getStatus() == MarketOrderStatus.CLOSED) {
                 acceptance.setStatus(AcceptanceStatus.CANCELLED);
+                if (order != null) {
+                    order.releaseOneSlot(now);
+                    marketOrderRepository.save(order);
+                }
                 changed = true;
             }
         }

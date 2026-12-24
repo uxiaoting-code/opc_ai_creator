@@ -84,4 +84,11 @@ class CreatorOrderRepository {
           : null,
     );
   }
+
+  Future<void> abandon(int orderId) async {
+    await _api.post<Map<String, dynamic>>(
+      ApiEndpoints.orderAbandon(orderId),
+      parser: (data) => Map<String, dynamic>.from(data as Map),
+    );
+  }
 }
