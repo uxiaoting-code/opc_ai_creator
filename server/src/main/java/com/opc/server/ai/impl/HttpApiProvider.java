@@ -16,9 +16,6 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -41,33 +38,9 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
     private static final int RAW_RESPONSE_LIMIT = 2000;
 
     private final ObjectMapper objectMapper;
-    private volatile HttpClient httpClient;
 
     public HttpApiProvider(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
-    }
-
-    /**
-     * 延迟到真正发起 HTTP 调用时再创建。
-     *
-     * <p>JDK HttpClient 构造时会建立 selector/loopback 资源；把它放在 Bean
-     * 构造期会让只使用 Mock 的后端和普通测试也依赖本机网络能力。
-     */
-    private HttpClient httpClient() {
-        HttpClient client = httpClient;
-        if (client == null) {
-            synchronized (this) {
-                client = httpClient;
-                if (client == null) {
-                    client = HttpClient.newBuilder()
-                            .connectTimeout(Duration.ofSeconds(10))
-                            .followRedirects(HttpClient.Redirect.NORMAL)
-                            .build();
-                    httpClient = client;
-                }
-            }
-        }
-        return client;
     }
 
     @Override
@@ -97,11 +70,10 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
         try {
             listener.onProgress(10);
             Map<String, String> vars = buildVars(config, request);
-            HttpRequest httpRequest = buildRequest(config, request, vars);
+            PreparedRequest prepared = buildRequest(config, request, vars);
 
             listener.onProgress(30);
-            HttpResponse<String> response = httpClient().send(
-                    httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            LegacyHttpTransport.Response response = send(prepared);
             long elapsed = System.currentTimeMillis() - start;
 
             JsonNode root = parseSafely(response.body());
@@ -120,9 +92,6 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
             String thumb = extract(root, config.responseThumbPath());
             listener.onProgress(100);
             return AiTaskResult.ok(resultUrl, thumb, response.body(), elapsed);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return AiTaskResult.fail("请求被中断", System.currentTimeMillis() - start);
         } catch (Exception e) {
             log.warn("HTTP 服务商调用失败：{}", e.getMessage());
             return AiTaskResult.fail("HTTP 调用失败：" + e.getMessage(),
@@ -136,10 +105,9 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
         try {
             AiTaskRequest request = buildTestRequest(config, prompt);
             Map<String, String> vars = buildVars(config, request);
-            HttpRequest httpRequest = buildRequest(config, request, vars);
+            PreparedRequest prepared = buildRequest(config, request, vars);
 
-            HttpResponse<String> response = httpClient().send(
-                    httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            LegacyHttpTransport.Response response = send(prepared);
             long elapsed = System.currentTimeMillis() - start;
 
             String raw = response.body();
@@ -159,11 +127,6 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
 
             return new ProviderTestResult(success, response.statusCode(), elapsed,
                     resultUrl, error, shown, truncated, message);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return new ProviderTestResult(false, 0,
-                    System.currentTimeMillis() - start, null, "请求被中断",
-                    null, false, "请求被中断");
         } catch (Exception e) {
             log.warn("连通性测试失败：{}", e.getMessage());
             return new ProviderTestResult(false, 0,
@@ -187,31 +150,36 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
         );
     }
 
-    private HttpRequest buildRequest(ProviderRuntimeConfig config,
-                                     AiTaskRequest request,
-                                     Map<String, String> vars) throws Exception {
+    private LegacyHttpTransport.Response send(PreparedRequest request) throws Exception {
+        return LegacyHttpTransport.send(
+                request.method(),
+                request.uri(),
+                request.body(),
+                request.headers(),
+                request.timeout());
+    }
+
+    private PreparedRequest buildRequest(ProviderRuntimeConfig config,
+                                         AiTaskRequest request,
+                                         Map<String, String> vars) {
         String url = buildUrl(config, request, vars);
         String method = defaultIfBlank(config.requestMethod(), "POST").trim().toUpperCase();
 
         String bodyTemplate = defaultIfBlank(config.requestBodyJson(),
                 "{\"prompt\":\"{{prompt}}\",\"model\":\"{{modelName}}\"}");
-        String body = render(bodyTemplate, vars);
-
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofSeconds(Math.max(5, config.timeoutSeconds())));
-
-        if ("GET".equals(method)) {
-            builder.GET();
-        } else {
-            builder.method(method, HttpRequest.BodyPublishers.ofString(
-                    body == null ? "" : body, StandardCharsets.UTF_8));
-        }
-
-        builder.header("Content-Type",
+        String body = "GET".equals(method) ? null : render(bodyTemplate, vars);
+        Map<String, String> headers = new LinkedHashMap<>();
+        putHeader(headers, "Content-Type",
                 defaultIfBlank(config.requestContentType(), "application/json"));
-        applyAuth(builder, config, vars);
-        applyCustomHeaders(builder, config, vars);
-        return builder.build();
+
+        applyAuth(headers, config, vars);
+        applyCustomHeaders(headers, config, vars);
+        return new PreparedRequest(
+                URI.create(url),
+                method,
+                body,
+                headers,
+                Duration.ofSeconds(Math.max(5, config.timeoutSeconds())));
     }
 
     private String buildUrl(ProviderRuntimeConfig config,
@@ -254,7 +222,7 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
         return sb.toString();
     }
 
-    private void applyAuth(HttpRequest.Builder builder,
+    private void applyAuth(Map<String, String> headers,
                            ProviderRuntimeConfig config,
                            Map<String, String> vars) {
         String authType = defaultIfBlank(config.authType(), "NONE").trim().toUpperCase();
@@ -266,15 +234,15 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
                 }
                 String header = defaultIfBlank(config.headerName(), "Authorization").trim();
                 if ("Authorization".equalsIgnoreCase(header)) {
-                    builder.header(header, "Bearer " + key);
+                    putHeader(headers, header, "Bearer " + key);
                 } else {
-                    builder.header(header, key);
+                    putHeader(headers, header, key);
                 }
             }
             case "CUSTOM_HEADER" -> {
                 String header = safe(config.headerName()).trim();
                 if (!header.isEmpty()) {
-                    builder.header(header, render(safe(config.headerValue()), vars));
+                    putHeader(headers, header, render(safe(config.headerValue()), vars));
                 }
             }
             case "OAUTH" -> {
@@ -282,7 +250,7 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
                 // 如果运营人员已把 access token 填在 apiKey 里，就当作 Bearer 使用。
                 String token = render(safe(config.apiKey()), vars).trim();
                 if (!token.isEmpty()) {
-                    builder.header("Authorization", "Bearer " + token);
+                    putHeader(headers, "Authorization", "Bearer " + token);
                 }
             }
             default -> {
@@ -291,7 +259,7 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
         }
     }
 
-    private void applyCustomHeaders(HttpRequest.Builder builder,
+    private void applyCustomHeaders(Map<String, String> headers,
                                     ProviderRuntimeConfig config,
                                     Map<String, String> vars) {
         for (Map.Entry<String, Object> entry : readObject(config.requestHeadersJson()).entrySet()) {
@@ -300,11 +268,22 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
                 continue;
             }
             String value = render(String.valueOf(entry.getValue() == null ? "" : entry.getValue()), vars);
-            try {
-                builder.header(name, value);
-            } catch (IllegalArgumentException e) {
-                log.warn("忽略非法的请求头 {}：{}", name, e.getMessage());
-            }
+            putHeader(headers, name, value);
+        }
+    }
+
+    private void putHeader(Map<String, String> headers, String name, String value) {
+        if (name == null || name.isBlank()) {
+            return;
+        }
+        try {
+            // HttpURLConnection accepts a single value per header. Treat header names
+            // case-insensitively so custom headers can intentionally override auth.
+            headers.entrySet().removeIf(entry ->
+                    entry.getKey().equalsIgnoreCase(name.trim()));
+            headers.put(name.trim(), value == null ? "" : value);
+        } catch (IllegalArgumentException e) {
+            log.warn("忽略非法的请求头 {}：{}", name, e.getMessage());
         }
     }
 
@@ -440,5 +419,14 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
 
     private static String defaultIfBlank(String value, String fallback) {
         return (value == null || value.isBlank()) ? fallback : value;
+    }
+
+    private record PreparedRequest(
+            URI uri,
+            String method,
+            String body,
+            Map<String, String> headers,
+            Duration timeout
+    ) {
     }
 }

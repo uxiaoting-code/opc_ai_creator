@@ -13,8 +13,6 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -66,13 +64,13 @@ public class VolcengineVideoProvider extends VolcengineProviderSupport implement
             }
 
             String url = buildUrl(properties.getBaseUrl(), properties.getCreatePath(), vars);
-            HttpRequest httpRequest = buildRequest(
+            Request httpRequest = buildRequest(
                     properties.getRequestMethod(), url, properties.getApiKey(),
                     properties.getAuthHeaderName(), properties.getAuthHeaderPrefix(),
                     properties.getRequestContentType(), properties.getHeadersJson(),
                     body, properties.getTimeoutSeconds());
             listener.onProgress(15);
-            HttpResponse<String> response = send(httpRequest);
+            LegacyHttpTransport.Response response = send(httpRequest);
             JsonNode root = parseSafely(response.body());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 return AiTaskResult.fail(
@@ -114,12 +112,12 @@ public class VolcengineVideoProvider extends VolcengineProviderSupport implement
             Map<String, String> vars = queryVars(providerTaskId);
             String url = buildUrl(properties.getBaseUrl(), properties.getQueryPath(), vars);
             String body = render(properties.getQueryBodyJson(), vars);
-            HttpRequest httpRequest = buildRequest(
+            Request httpRequest = buildRequest(
                     properties.getQueryMethod(), url, properties.getApiKey(),
                     properties.getAuthHeaderName(), properties.getAuthHeaderPrefix(),
                     properties.getRequestContentType(), properties.getHeadersJson(),
                     body, properties.getTimeoutSeconds());
-            HttpResponse<String> response = send(httpRequest);
+            LegacyHttpTransport.Response response = send(httpRequest);
             JsonNode root = parseSafely(response.body());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 return AiTaskResult.fail(
@@ -164,12 +162,12 @@ public class VolcengineVideoProvider extends VolcengineProviderSupport implement
         try {
             Map<String, String> vars = queryVars(providerTaskId);
             String url = buildUrl(properties.getBaseUrl(), properties.getCancelPath(), vars);
-            HttpRequest request = buildRequest(
+            Request request = buildRequest(
                     properties.getCancelMethod(), url, properties.getApiKey(),
                     properties.getAuthHeaderName(), properties.getAuthHeaderPrefix(),
                     properties.getRequestContentType(), properties.getHeadersJson(),
                     "", properties.getTimeoutSeconds());
-            HttpResponse<String> response = send(request);
+            LegacyHttpTransport.Response response = send(request);
             return response.statusCode() >= 200 && response.statusCode() < 300;
         } catch (Exception e) {
             log.warn("Volcengine video cancel failed providerTaskId={}: {}", providerTaskId, e.getMessage());

@@ -2,9 +2,12 @@ package com.opc.server;
 
 import com.opc.server.dto.AiWorkflowPlanRequest;
 import com.opc.server.dto.AiWorkflowResponse;
+import com.opc.server.entity.Skill;
 import com.opc.server.entity.User;
 import com.opc.server.entity.Work;
+import com.opc.server.entity.enums.SkillType;
 import com.opc.server.entity.enums.WorkType;
+import com.opc.server.repository.SkillRepository;
 import com.opc.server.repository.WorkRepository;
 import com.opc.server.repository.UserRepository;
 import com.opc.server.service.AiCreationWorkflowService;
@@ -35,6 +38,9 @@ class AiCreationWorkflowIntegrationTest {
 
     @Autowired
     private WorkRepository workRepository;
+
+    @Autowired
+    private SkillRepository skillRepository;
 
     @Test
     void imageWalletVideoWorkflowCompletesWithOneSecondVideo() throws Exception {
@@ -141,6 +147,44 @@ class AiCreationWorkflowIntegrationTest {
 
         assertThat(current.status()).isEqualTo("SUCCEEDED");
         assertThat(current.videoResultUrl()).endsWith(".mp4");
+    }
+
+    @Test
+    void automaticStyleSelectionUsesThePromptInsteadOfFirstRow() {
+        skillRepository.save(Skill.builder()
+                .code("workflow_anime_test")
+                .name("二次元插画")
+                .type(SkillType.TEXT_TO_IMAGE)
+                .scene("头像 / 立绘 / 同人")
+                .description("日系赛璐璐画风，适合角色立绘")
+                .sortOrder(1)
+                .status(1)
+                .build());
+        skillRepository.save(Skill.builder()
+                .code("workflow_realistic_test")
+                .name("写实摄影")
+                .type(SkillType.TEXT_TO_IMAGE)
+                .scene("人像 / 风景 / 产品")
+                .description("照片级真实感，适合商业人像")
+                .sortOrder(2)
+                .status(1)
+                .build());
+        User user = userRepository.save(User.builder()
+                .username("workflow-style-user")
+                .password("x")
+                .nickname("风格匹配测试")
+                .role("USER")
+                .credits(10000)
+                .status(1)
+                .deleted(false)
+                .build());
+
+        AiWorkflowResponse plan = workflowService.createPlan(user.getId(),
+                new AiWorkflowPlanRequest(
+                        "电影级超写实科幻反派角色肖像与一秒动图",
+                        null, null, null, null, null, null, null, null, null));
+
+        assertThat(plan.imageSkillName()).isEqualTo("写实摄影");
     }
 }
 

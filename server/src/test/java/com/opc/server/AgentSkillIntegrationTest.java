@@ -57,6 +57,7 @@ class AgentSkillIntegrationTest {
         assertThat(runNo).startsWith("asr_");
         assertThat(runJson.path("status").asText()).isEqualTo("WAITING_CONFIRMATION");
         assertThat(recommendation.path("prompt").asText()).isNotBlank();
+        assertThat(recommendation.path("styleCode").asText()).isEqualTo("ecommerce_v1");
 
         long styleId = recommendation.path("styleId").asLong();
         long modelId = recommendation.path("providerConfigId").asLong();
@@ -86,5 +87,25 @@ class AgentSkillIntegrationTest {
                 .andReturn().getResponse().getContentAsString();
         assertThat(objectMapper.readTree(again).path("data").path("taskNo").asText())
                 .isEqualTo(task.path("taskNo").asText());
+    }
+
+    @Test
+    void realisticPromptDoesNotSelectAnimeStyle() throws Exception {
+        User user = userRepository.findByUsernameAndDeletedFalse("demo").orElseThrow();
+        String appToken = tokenService.issue(user.getId(), user.getUsername());
+
+        String run = mockMvc.perform(post("/api/ai/skills/order-visual-director/run")
+                        .header("Authorization", "Bearer " + appToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"message":"电影级超写实科幻反派角色肖像"}
+                                """))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        JsonNode recommendation = objectMapper.readTree(run)
+                .path("data").path("plan").path("recommendations").get(0);
+        assertThat(recommendation.path("styleCode").asText()).isEqualTo("realistic_v1");
+        assertThat(recommendation.path("styleName").asText()).isEqualTo("写实摄影");
     }
 }

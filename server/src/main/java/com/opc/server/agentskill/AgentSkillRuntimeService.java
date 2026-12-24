@@ -25,6 +25,7 @@ import com.opc.server.repository.AiSkillRunRepository;
 import com.opc.server.repository.AiSkillVersionRepository;
 import com.opc.server.repository.AiToolCallLogRepository;
 import com.opc.server.repository.SkillRepository;
+import com.opc.server.service.CreativeStyleMatcher;
 import com.opc.server.service.OrderService;
 import com.opc.server.service.McpService;
 import dev.langchain4j.service.AiServices;
@@ -329,41 +330,7 @@ public class AgentSkillRuntimeService {
     }
 
     private Skill bestStyle(List<Skill> styles, String context) {
-        if (styles.isEmpty()) return null;
-        String text = nullSafe(context).toLowerCase();
-        Skill best = styles.get(0);
-        int bestScore = Integer.MIN_VALUE;
-        for (Skill style : styles) {
-            String code = nullSafe(style.getCode()).toLowerCase();
-            String meta = (nullSafe(style.getName()) + " " + nullSafe(style.getScene())
-                    + " " + nullSafe(style.getDescription())).toLowerCase();
-            int score = 0;
-            if (code.contains("anime") || meta.contains("二次元") || meta.contains("动漫")) {
-                score += keywordScore(text, "二次元", "动漫", "插画", "头像", "立绘", "角色", "同人");
-            }
-            if (code.contains("real") || meta.contains("写实") || meta.contains("摄影")) {
-                score += keywordScore(text, "写实", "摄影", "真人", "模特", "上身", "女装", "人像", "产品");
-            }
-            if (code.contains("ecommerce") || meta.contains("电商") || meta.contains("海报")) {
-                score += 2 + keywordScore(text, "商品", "主图", "电商", "海报", "促销", "礼盒", "品牌", "封面");
-            }
-            if (code.contains("guofeng") || meta.contains("国风") || meta.contains("水墨")) {
-                score += keywordScore(text, "国风", "水墨", "国潮", "文创", "东方");
-            }
-            if (score > bestScore) {
-                bestScore = score;
-                best = style;
-            }
-        }
-        return best;
-    }
-
-    private static int keywordScore(String text, String... keywords) {
-        int score = 0;
-        for (String keyword : keywords) {
-            if (text.contains(keyword)) score += 2;
-        }
-        return score;
+        return CreativeStyleMatcher.best(styles, context);
     }
 
     private static String nullSafe(String value) {

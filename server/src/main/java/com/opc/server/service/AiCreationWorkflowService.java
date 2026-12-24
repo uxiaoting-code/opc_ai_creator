@@ -123,13 +123,13 @@ public class AiCreationWorkflowService {
                 request.audioProviderConfigId(), "AUDIO", hintFor(safeSteps, "CREATE_AUDIO"));
         Long imageSkillId = resolveSkillId(
                 request.imageSkillId(), SkillType.TEXT_TO_IMAGE,
-                skillHintFor(safeSteps, "CREATE_IMAGE"));
+                skillContextFor(safeSteps, "CREATE_IMAGE", request.message()));
         Long videoSkillId = resolveSkillId(
                 request.videoSkillId(), SkillType.IMAGE_TO_VIDEO,
-                skillHintFor(safeSteps, "CREATE_VIDEO"));
+                skillContextFor(safeSteps, "CREATE_VIDEO", request.message()));
         Long audioSkillId = resolveSkillId(
                 request.audioSkillId(), SkillType.TEXT_TO_AUDIO,
-                skillHintFor(safeSteps, "CREATE_AUDIO"));
+                skillContextFor(safeSteps, "CREATE_AUDIO", request.message()));
         AiCreationWorkflow workflow = AiCreationWorkflow.builder()
                 .workflowNo("wf_" + UUID.randomUUID().toString().replace("-", ""))
                 .userId(userId)
@@ -528,7 +528,7 @@ public class AiCreationWorkflowService {
                 .orElse(null);
     }
 
-    private Long resolveSkillId(Long requestedId, SkillType type, String hint) {
+    private Long resolveSkillId(Long requestedId, SkillType type, String context) {
         if (requestedId != null) {
             Skill skill = skillRepository.findById(requestedId)
                     .orElseThrow(() -> new BizException(
@@ -539,17 +539,17 @@ public class AiCreationWorkflowService {
             }
             return skill.getId();
         }
-        if (hint == null || hint.isBlank()) return null;
-        return skillRepository.findByStatusAndTypeOrderBySortOrderAscIdAsc(1, type)
-                .stream()
-                .filter(skill -> matches(skill.getName(), hint)
-                        || matches(skill.getScene(), hint)
-                        || matches(skill.getDescription(), hint)
-                        || matches(skill.getProvider(), hint)
-                        || matches(skill.getModelName(), hint))
-                .map(Skill::getId)
-                .findFirst()
-                .orElse(null);
+        if (context == null || context.isBlank()) return null;
+        Skill best = null;
+        int bestScore = 0;
+        for (Skill skill : skillRepository.findByStatusAndTypeOrderBySortOrderAscIdAsc(1, type)) {
+            int score = CreativeStyleMatcher.score(skill, context);
+            if (score > bestScore) {
+                bestScore = score;
+                best = skill;
+            }
+        }
+        return best == null ? null : best.getId();
     }
 
     private String hintFor(List<AiWorkflowStepPlan> steps, String type) {
@@ -561,13 +561,17 @@ public class AiCreationWorkflowService {
                 .orElse(null);
     }
 
-    private String skillHintFor(List<AiWorkflowStepPlan> steps, String type) {
+    private String skillContextFor(List<AiWorkflowStepPlan> steps,
+                                   String type,
+                                   String inputMessage) {
         return steps.stream()
                 .filter(step -> type.equalsIgnoreCase(step.type()))
-                .map(AiWorkflowStepPlan::skillHint)
-                .filter(value -> value != null && !value.isBlank())
+                .map(step -> String.join(" ",
+                        inputMessage == null ? "" : inputMessage,
+                        step.prompt() == null ? "" : step.prompt(),
+                        step.skillHint() == null ? "" : step.skillHint()))
                 .findFirst()
-                .orElse(null);
+                .orElse(inputMessage);
     }
 
     private List<AiWorkflowStepPlan> normalizeSteps(List<AiWorkflowStepPlan> steps) {

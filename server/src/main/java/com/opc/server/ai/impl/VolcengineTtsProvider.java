@@ -14,8 +14,6 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.LinkedHashMap;
@@ -73,12 +71,12 @@ public class VolcengineTtsProvider extends VolcengineProviderSupport implements 
             }
 
             String url = buildUrl(properties.getBaseUrl(), properties.getCreatePath(), vars);
-            HttpRequest httpRequest = buildRequest(
+            Request httpRequest = buildRequest(
                     properties.getRequestMethod(), url, properties.getApiKey(),
                     properties.getAuthHeaderName(), properties.getAuthHeaderPrefix(),
                     properties.getRequestContentType(), properties.getHeadersJson(),
                     body, properties.getTimeoutSeconds());
-            HttpResponse<byte[]> response = sendBytes(httpRequest);
+            LegacyHttpTransport.BinaryResponse response = sendBytes(httpRequest);
             String raw = new String(response.body(), StandardCharsets.UTF_8);
             JsonNode root = parseSafely(raw);
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
@@ -89,7 +87,9 @@ public class VolcengineTtsProvider extends VolcengineProviderSupport implements 
             if (isBinaryAudio(response, root)) {
                 String saved = saveAudioBytes(response.body(), vars.get("format"), request.taskNo());
                 listener.onProgress(100);
-                return AiTaskResult.ok(saved, null, "{\"contentType\":\"" + response.headers().firstValue("Content-Type").orElse("") + "\"}", elapsed(start));
+                return AiTaskResult.ok(saved, null, "{\"contentType\":\""
+                        + (response.contentType() == null ? "" : response.contentType())
+                        + "\"}", elapsed(start));
             }
 
             String audioUrl = extract(root, properties.getResponseAudioUrlPath());
@@ -132,12 +132,12 @@ public class VolcengineTtsProvider extends VolcengineProviderSupport implements 
             Map<String, String> vars = queryVars(providerTaskId);
             String url = buildUrl(properties.getBaseUrl(), properties.getQueryPath(), vars);
             String body = render(properties.getQueryBodyJson(), vars);
-            HttpRequest httpRequest = buildRequest(
+            Request httpRequest = buildRequest(
                     properties.getQueryMethod(), url, properties.getApiKey(),
                     properties.getAuthHeaderName(), properties.getAuthHeaderPrefix(),
                     properties.getRequestContentType(), properties.getHeadersJson(),
                     body, properties.getTimeoutSeconds());
-            HttpResponse<byte[]> response = sendBytes(httpRequest);
+            LegacyHttpTransport.BinaryResponse response = sendBytes(httpRequest);
             String raw = new String(response.body(), StandardCharsets.UTF_8);
             JsonNode root = parseSafely(raw);
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
@@ -190,12 +190,12 @@ public class VolcengineTtsProvider extends VolcengineProviderSupport implements 
         try {
             Map<String, String> vars = queryVars(providerTaskId);
             String url = buildUrl(properties.getBaseUrl(), properties.getCancelPath(), vars);
-            HttpRequest request = buildRequest(
+            Request request = buildRequest(
                     properties.getCancelMethod(), url, properties.getApiKey(),
                     properties.getAuthHeaderName(), properties.getAuthHeaderPrefix(),
                     properties.getRequestContentType(), properties.getHeadersJson(),
                     "", properties.getTimeoutSeconds());
-            HttpResponse<String> response = send(request);
+            LegacyHttpTransport.Response response = send(request);
             return response.statusCode() >= 200 && response.statusCode() < 300;
         } catch (Exception e) {
             log.warn("Volcengine TTS cancel failed providerTaskId={}: {}", providerTaskId, e.getMessage());
@@ -222,8 +222,9 @@ public class VolcengineTtsProvider extends VolcengineProviderSupport implements 
         return vars;
     }
 
-    private boolean isBinaryAudio(HttpResponse<byte[]> response, JsonNode root) {
-        String contentType = response.headers().firstValue("Content-Type").orElse("").toLowerCase();
+    private boolean isBinaryAudio(LegacyHttpTransport.BinaryResponse response, JsonNode root) {
+        String contentType = response.contentType() == null
+                ? "" : response.contentType().toLowerCase();
         if (contentType.contains("json")) {
             return false;
         }

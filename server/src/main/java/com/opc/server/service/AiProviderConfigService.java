@@ -35,11 +35,8 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.Set;
 import java.util.UUID;
 
@@ -382,30 +379,28 @@ public class AiProviderConfigService {
             return ProviderTestResponse.of(false, "未配置服务地址 baseUrl");
         }
         long start = System.currentTimeMillis();
+        HttpURLConnection connection = null;
         try {
-            HttpClient client = HttpClient.newBuilder()
-                    .connectTimeout(Duration.ofSeconds(3))
-                    .build();
-            HttpRequest request = HttpRequest.newBuilder(URI.create(config.getBaseUrl()))
-                    .timeout(Duration.ofSeconds(3))
-                    .GET()
-                    .build();
-            HttpResponse<Void> response = client.send(request,
-                    HttpResponse.BodyHandlers.discarding());
+            connection = (HttpURLConnection) URI.create(config.getBaseUrl())
+                    .toURL().openConnection();
+            connection.setRequestMethod("GET");
+            connection.setInstanceFollowRedirects(true);
+            connection.setConnectTimeout(3_000);
+            connection.setReadTimeout(3_000);
+            int status = connection.getResponseCode();
             long elapsed = System.currentTimeMillis() - start;
-            boolean ok = response.statusCode() < 500;
-            return new ProviderTestResponse(ok, response.statusCode(), elapsed,
-                    null, ok ? null : "HTTP " + response.statusCode(),
+            boolean ok = status < 500;
+            return new ProviderTestResponse(ok, status, elapsed,
+                    null, ok ? null : "HTTP " + status,
                     null, false, ok ? "服务可访问" : "服务返回异常状态码");
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return new ProviderTestResponse(false, 0,
-                    System.currentTimeMillis() - start, null, "请求被中断",
-                    null, false, "请求被中断");
         } catch (Exception e) {
             return new ProviderTestResponse(false, 0,
                     System.currentTimeMillis() - start, null, e.getMessage(),
                     null, false, "无法连接：" + e.getMessage());
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
         }
     }
 

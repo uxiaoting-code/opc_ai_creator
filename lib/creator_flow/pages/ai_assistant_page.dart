@@ -98,12 +98,11 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
         _audioProviderId =
             _retainModelId(options.audioModels, _audioProviderId) ??
             _preferredModelId(options.audioModels);
-        _imageSkillId = _retainSkillId(options.imageSkills, _imageSkillId) ??
-            (options.imageSkills.isEmpty ? null : options.imageSkills.first.id);
-        _videoSkillId = _retainSkillId(options.videoSkills, _videoSkillId) ??
-            (options.videoSkills.isEmpty ? null : options.videoSkills.first.id);
-        _audioSkillId = _retainSkillId(options.audioSkills, _audioSkillId) ??
-            (options.audioSkills.isEmpty ? null : options.audioSkills.first.id);
+        // 创作线路默认保持“自动线路”，由后端根据用户原话匹配；
+        // 只有用户在生成配置里明确选择后，才把线路 ID 随请求发送。
+        _imageSkillId = _retainSkillId(options.imageSkills, _imageSkillId);
+        _videoSkillId = _retainSkillId(options.videoSkills, _videoSkillId);
+        _audioSkillId = _retainSkillId(options.audioSkills, _audioSkillId);
         _loadingOptions = false;
       });
     } on ApiException catch (error) {
