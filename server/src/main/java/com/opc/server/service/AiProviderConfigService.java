@@ -3,6 +3,7 @@ package com.opc.server.service;
 import com.opc.server.ai.AiProvider;
 import com.opc.server.ai.AiProviderRouter;
 import com.opc.server.ai.ProviderNames;
+import com.opc.server.ai.ProviderConfigGuard;
 import com.opc.server.ai.ProviderRuntimeConfig;
 import com.opc.server.ai.ProviderTestResult;
 import com.opc.server.ai.impl.HttpApiProvider;
@@ -131,7 +132,7 @@ public class AiProviderConfigService {
                 .type(type.name())
                 .channel(requireChannel(request.channel(), null))
                 .modelName(trimToNull(request.modelName()))
-                .baseUrl(trimToNull(request.baseUrl()))
+                .baseUrl(validateBaseUrlForSave(request.baseUrl(), impl))
                 .providerImpl(impl)
                 .inputPrice(request.inputPrice())
                 .outputPrice(request.outputPrice())
@@ -162,7 +163,7 @@ public class AiProviderConfigService {
         config.setVendor(trimToNull(request.vendor()));
         config.setType(type.name());
         config.setModelName(trimToNull(request.modelName()));
-        config.setBaseUrl(trimToNull(request.baseUrl()));
+        config.setBaseUrl(validateBaseUrlForSave(request.baseUrl(), impl));
         config.setProviderImpl(impl);
         config.setInputPrice(request.inputPrice());
         config.setOutputPrice(request.outputPrice());
@@ -172,6 +173,9 @@ public class AiProviderConfigService {
             config.setSortOrder(request.sortOrder());
         }
         config.setRemark(trimToNull(request.remark()));
+        if (Boolean.TRUE.equals(config.getOnline())) {
+            ensureReadyForOnline(config);
+        }
 
         return ProviderResponse.from(repository.save(config));
     }
@@ -219,6 +223,9 @@ public class AiProviderConfigService {
         config.setRequestQueryJson(trimToNull(request.queryJson()));
         config.setRequestHeadersJson(trimToNull(request.headersJson()));
         config.setRequestBodyJson(trimToNull(request.bodyJson()));
+        if (Boolean.TRUE.equals(config.getOnline())) {
+            ensureReadyForOnline(config);
+        }
 
         return ProviderDetailResponse.from(repository.save(config));
     }
@@ -232,6 +239,9 @@ public class AiProviderConfigService {
         config.setResponseThumbPath(trimToNull(request.thumbPath()));
         config.setResponseErrorPath(trimToNull(request.errorPath()));
         config.setResponseTaskIdPath(trimToNull(request.taskIdPath()));
+        if (Boolean.TRUE.equals(config.getOnline())) {
+            ensureReadyForOnline(config);
+        }
         return ProviderDetailResponse.from(repository.save(config));
     }
 
@@ -248,6 +258,9 @@ public class AiProviderConfigService {
     @Transactional
     public ProviderResponse setOnline(Long id, boolean online) {
         AiProviderConfig config = load(id);
+        if (online) {
+            ensureReadyForOnline(config);
+        }
         config.setOnline(online);
         return ProviderResponse.from(repository.save(config));
     }
@@ -298,6 +311,10 @@ public class AiProviderConfigService {
             return ProviderTestResponse.of(false,
                     "Chat 模型未配置完整，请填写 baseUrl、modelName 和 API Key");
         }
+        if (!ProviderConfigGuard.isUsableBaseUrl(config.getBaseUrl())) {
+            return ProviderTestResponse.of(false,
+                    "Chat 模型 baseUrl 无效或仍是占位地址，请填写真实服务地址");
+        }
         long start = System.currentTimeMillis();
         try {
             ResolvedChatModel resolved = chatModelFactory.resolveFromConfig(config);
@@ -332,6 +349,11 @@ public class AiProviderConfigService {
      */
     private ProviderTestResponse testManagedProvider(AiProviderConfig config) {
         String impl = config.getProviderImpl();
+        if (!isBlank(config.getBaseUrl())
+                && !ProviderConfigGuard.isUsableBaseUrl(config.getBaseUrl())) {
+            return ProviderTestResponse.of(false,
+                    "服务地址无效或仍是占位地址，请填写真实 baseUrl");
+        }
         long start = System.currentTimeMillis();
         AiProvider provider;
         if (ProviderNames.ALIYUN_VIDEO.equals(impl)
@@ -378,6 +400,10 @@ public class AiProviderConfigService {
         if (config.getBaseUrl() == null || config.getBaseUrl().isBlank()) {
             return ProviderTestResponse.of(false, "未配置服务地址 baseUrl");
         }
+        if (!ProviderConfigGuard.isUsableBaseUrl(config.getBaseUrl())) {
+            return ProviderTestResponse.of(false,
+                    "baseUrl 无效或仍是占位地址，请填写真实服务地址");
+        }
         long start = System.currentTimeMillis();
         HttpURLConnection connection = null;
         try {
@@ -401,6 +427,83 @@ public class AiProviderConfigService {
             if (connection != null) {
                 connection.disconnect();
             }
+        }
+    }
+
+    private String validateBaseUrlForSave(String value, String impl) {
+        String normalized = trimToNull(value);
+        if (normalized == null || ProviderNames.MOCK.equalsIgnoreCase(impl)) {
+            return normalized;
+        }
+        if (ProviderConfigGuard.isPlaceholderBaseUrl(normalized)) {
+            throw new BizException(ErrorCode.ADMIN_PARAM_INVALID,
+                    "baseUrl 不能使用示例或占位地址，请填写真实服务地址");
+        }
+        if (!ProviderConfigGuard.isUsableBaseUrl(normalized)) {
+            throw new BizException(ErrorCode.ADMIN_PARAM_INVALID,
+                    "baseUrl 必须是有效的 http:// 或 https:// 地址");
+        }
+        return normalized;
+    }
+
+    private void ensureReadyForOnline(AiProviderConfig config) {
+        String impl = defaultIfBlank(config.getProviderImpl(), ProviderNames.MOCK);
+        if (ProviderNames.MOCK.equalsIgnoreCase(impl)) {
+            return;
+        }
+        String baseUrl = trimToNull(config.getBaseUrl());
+        if (baseUrl != null && !ProviderConfigGuard.isUsableBaseUrl(baseUrl)) {
+            throw new BizException(ErrorCode.ADMIN_PARAM_INVALID,
+                    "baseUrl 无效或仍是占位地址，不能上架该模型");
+        }
+
+        if (ProviderNames.HTTP.equalsIgnoreCase(impl)) {
+            boolean absolutePath = ProviderConfigGuard.isUsableBaseUrl(
+                    trimToNull(config.getRequestPath()));
+            if (!ProviderConfigGuard.isUsableBaseUrl(baseUrl) && !absolutePath) {
+                throw new BizException(ErrorCode.ADMIN_PARAM_INVALID,
+                        "HTTP 模型上架前必须配置有效 baseUrl 或完整请求地址");
+            }
+            if (isBlank(config.getResponseResultUrlPath())) {
+                throw new BizException(ErrorCode.ADMIN_PARAM_INVALID,
+                        "HTTP 模型上架前必须在响应模板中配置结果地址提取路径");
+            }
+            return;
+        }
+
+        if (ProviderNames.OPENAI.equalsIgnoreCase(impl)
+                || "openai-compatible".equalsIgnoreCase(impl)) {
+            if (!ProviderConfigGuard.isUsableBaseUrl(baseUrl)
+                    || isBlank(config.getApiKey())
+                    || isBlank(config.getModelName())) {
+                throw new BizException(ErrorCode.ADMIN_PARAM_INVALID,
+                        "Chat 模型上架前必须配置有效 baseUrl、模型名和 API Key");
+            }
+            return;
+        }
+
+        if (ProviderNames.STABLE_DIFFUSION.equalsIgnoreCase(impl)) {
+            if (!ProviderConfigGuard.isUsableBaseUrl(baseUrl)) {
+                throw new BizException(ErrorCode.ADMIN_PARAM_INVALID,
+                        "Stable Diffusion 上架前必须配置有效 baseUrl");
+            }
+            return;
+        }
+
+        AiProvider provider;
+        if (ProviderNames.ALIYUN_VIDEO.equals(impl)
+                || ProviderNames.ALIYUN_TTS.equals(impl)) {
+            provider = providerRouter.routeByConfig(toRuntime(config));
+        } else if (ProviderNames.VOLCENGINE_VIDEO.equals(impl)
+                || ProviderNames.VOLCENGINE_TTS.equals(impl)) {
+            provider = providerRouter.routeStrict(impl).orElse(null);
+        } else {
+            provider = providerRouter.routeStrict(impl).orElse(null);
+        }
+        if (provider == null || !provider.isAvailable()) {
+            throw new BizException(ErrorCode.ADMIN_PARAM_INVALID,
+                    providerDisplayName(impl)
+                            + " 配置不完整，请检查 baseUrl、API Key 和模型名后再上架");
         }
     }
 

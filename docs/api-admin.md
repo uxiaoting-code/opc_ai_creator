@@ -275,6 +275,12 @@
 | `volcengine-video` | `VolcengineVideoProvider` | 火山引擎视频；读取后端环境变量 |
 | `volcengine-tts` | `VolcengineTtsProvider` | 火山引擎 TTS；读取后端环境变量 |
 
+真实 Provider（非 `mock`）保存和上架时会校验 `baseUrl`：
+
+- 拒绝 `example.com`、`api.example.com`、`your-domain`、`replace-me`、`xxxxxxxx` 等示例/占位地址；
+- 必须是有效的 `http://` 或 `https://` 地址；
+- 配置不完整或地址无效时不能设为上架，避免前台选中一个必然失败的模型通道。
+
 连通性测试响应 `data`：
 ```json
 {

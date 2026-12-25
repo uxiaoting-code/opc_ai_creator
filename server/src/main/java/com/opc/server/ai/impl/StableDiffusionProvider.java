@@ -8,6 +8,7 @@ import com.opc.server.ai.AiProvider;
 import com.opc.server.ai.AiTaskRequest;
 import com.opc.server.ai.AiTaskResult;
 import com.opc.server.ai.ProgressListener;
+import com.opc.server.ai.ProviderConfigGuard;
 import com.opc.server.ai.ProviderNames;
 import com.opc.server.storage.FileStorageService;
 import org.slf4j.Logger;
@@ -96,7 +97,7 @@ public class StableDiffusionProvider implements AiProvider {
      */
     @Override
     public boolean isAvailable() {
-        return baseUrl != null && !baseUrl.isBlank();
+        return ProviderConfigGuard.isUsableBaseUrl(baseUrl);
     }
 
     @Override

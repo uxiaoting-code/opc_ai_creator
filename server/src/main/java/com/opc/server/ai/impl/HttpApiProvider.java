@@ -4,6 +4,7 @@ import com.opc.server.ai.AiTaskRequest;
 import com.opc.server.ai.AiTaskResult;
 import com.opc.server.ai.ConfigAwareAiProvider;
 import com.opc.server.ai.ProgressListener;
+import com.opc.server.ai.ProviderConfigGuard;
 import com.opc.server.ai.ProviderNames;
 import com.opc.server.ai.ProviderRuntimeConfig;
 import com.opc.server.ai.ProviderTestResult;
@@ -71,6 +72,11 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
             listener.onProgress(10);
             Map<String, String> vars = buildVars(config, request);
             PreparedRequest prepared = buildRequest(config, request, vars);
+            if (!ProviderConfigGuard.isUsableBaseUrl(prepared.uri().toString())) {
+                return AiTaskResult.fail(
+                        "服务地址无效或仍是占位地址，请在后台填写真实 baseUrl",
+                        System.currentTimeMillis() - start);
+            }
 
             listener.onProgress(30);
             LegacyHttpTransport.Response response = send(prepared);
@@ -107,6 +113,12 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
             AiTaskRequest request = buildTestRequest(config, prompt);
             Map<String, String> vars = buildVars(config, request);
             PreparedRequest prepared = buildRequest(config, request, vars);
+            if (!ProviderConfigGuard.isUsableBaseUrl(prepared.uri().toString())) {
+                return new ProviderTestResult(false, 0,
+                        System.currentTimeMillis() - start, null,
+                        "服务地址无效或仍是占位地址", null, false,
+                        "服务地址无效或仍是占位地址，请填写真实 baseUrl");
+            }
 
             LegacyHttpTransport.Response response = send(prepared);
             long elapsed = System.currentTimeMillis() - start;

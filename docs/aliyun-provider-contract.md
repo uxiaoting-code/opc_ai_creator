@@ -121,14 +121,15 @@ timeoutSeconds -> 单次请求超时
 它只保存在本地 H2 数据库或部署环境变量中。admin-web 读取详情时只返回脱敏值。
 
 服务端 Seeder 启动时会创建两个模型目录行；如果数据库行的 `baseUrl` / `apiKey` /
-`modelName` 为空且启动环境中存在对应值，会把这些值补入本地数据库。之后重启后端
-不再要求保留这些环境变量。已有非空配置不会被 Seeder 覆盖。
+`modelName` 为空，或 `baseUrl` 是 `api.example.com` 等示例/占位地址，且启动环境中
+存在对应值，会把这些值补入本地数据库。有效且非占位的已有配置不会被 Seeder 覆盖。
+如果最终地址仍无效或配置不完整，该模型会被自动下线，禁止在用户端被选中。
 
 ### 可灵视频后台配置
 
 ```text
 Provider 实现：aliyun-kling-video
-baseUrl：https://ws-xxxxxxxx.cn-beijing.maas.aliyuncs.com
+baseUrl：https://{你的工作空间ID}.cn-beijing.maas.aliyuncs.com
 上游模型名：kling/kling-v3-omni-video-generation
 鉴权方式：API Key
 超时：900
@@ -138,7 +139,7 @@ baseUrl：https://ws-xxxxxxxx.cn-beijing.maas.aliyuncs.com
 
 ```text
 Provider 实现：aliyun-cosyvoice
-baseUrl：https://ws-xxxxxxxx.cn-beijing.maas.aliyuncs.com
+baseUrl：https://{你的工作空间ID}.cn-beijing.maas.aliyuncs.com
 上游模型名：cosyvoice-v3-plus
 鉴权方式：API Key
 超时：180

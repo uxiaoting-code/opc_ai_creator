@@ -4,6 +4,7 @@ import com.opc.server.ai.AiProvider;
 import com.opc.server.ai.AiTaskRequest;
 import com.opc.server.ai.AiTaskResult;
 import com.opc.server.ai.ProgressListener;
+import com.opc.server.ai.ProviderConfigGuard;
 import com.opc.server.ai.ProviderNames;
 import com.opc.server.config.VolcengineTtsProperties;
 import com.opc.server.storage.FileStorageService;
@@ -48,7 +49,7 @@ public class VolcengineTtsProvider extends VolcengineProviderSupport implements 
     @Override
     public boolean isAvailable() {
         return properties.isEnabled()
-                && !isBlank(properties.getBaseUrl())
+                && ProviderConfigGuard.isUsableBaseUrl(properties.getBaseUrl())
                 && !isBlank(properties.getApiKey())
                 && !isBlank(properties.getModel())
                 && !isBlank(properties.getCreatePath());

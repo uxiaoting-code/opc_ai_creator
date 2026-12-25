@@ -1,6 +1,7 @@
 package com.opc.server.init;
 
 import com.opc.server.ai.ProviderNames;
+import com.opc.server.ai.ProviderConfigGuard;
 import com.opc.server.ai.langchain.LangChain4jProperties;
 import com.opc.server.config.VolcengineImageProperties;
 import com.opc.server.entity.AiProviderConfig;
@@ -143,7 +144,8 @@ public class ContainerModelSeeder implements ApplicationRunner {
                               String model,
                               int timeoutSeconds) {
         boolean changed = false;
-        if (isBlank(config.getBaseUrl()) && baseUrl != null) {
+        if (!ProviderConfigGuard.isUsableBaseUrl(config.getBaseUrl())
+                && ProviderConfigGuard.isUsableBaseUrl(baseUrl)) {
             config.setBaseUrl(baseUrl);
             changed = true;
         }
@@ -161,6 +163,13 @@ public class ContainerModelSeeder implements ApplicationRunner {
         }
         if (config.getTimeoutSeconds() == null || config.getTimeoutSeconds() <= 0) {
             config.setTimeoutSeconds(timeoutSeconds);
+            changed = true;
+        }
+        boolean complete = ProviderConfigGuard.isUsableBaseUrl(config.getBaseUrl())
+                && !isBlank(config.getApiKey())
+                && !isBlank(config.getModelName());
+        if (!complete && Boolean.TRUE.equals(config.getOnline())) {
+            config.setOnline(false);
             changed = true;
         }
         return changed;

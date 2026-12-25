@@ -1,6 +1,7 @@
 package com.opc.server.init;
 
 import com.opc.server.ai.ProviderNames;
+import com.opc.server.ai.ProviderConfigGuard;
 import com.opc.server.config.AliyunCosyVoiceTtsProperties;
 import com.opc.server.config.AliyunKlingVideoProperties;
 import com.opc.server.entity.AiProviderConfig;
@@ -85,10 +86,10 @@ public class AliyunProviderSeeder implements ApplicationRunner {
                     .deleted(false)
                     .build());
             log.info("Added Aliyun Kling video model catalog row");
-        } else if (fillBlankProviderConfig(existing, baseUrl, apiKey, model,
+        } else if (repairProviderConfig(existing, baseUrl, apiKey, model,
                 videoProperties.getTimeoutSeconds())) {
             providerRepository.save(existing);
-            log.info("Updated blank Aliyun Kling video model configuration from environment");
+            log.info("Repaired incomplete or placeholder Aliyun Kling video configuration from environment");
         }
 
         if (!skillRepository.existsByCode("aliyun_kling_video_v1")) {
@@ -149,10 +150,10 @@ public class AliyunProviderSeeder implements ApplicationRunner {
                     .deleted(false)
                     .build());
             log.info("Added Aliyun CosyVoice model catalog row");
-        } else if (fillBlankProviderConfig(existing, baseUrl, apiKey, model,
+        } else if (repairProviderConfig(existing, baseUrl, apiKey, model,
                 ttsProperties.getTimeoutSeconds())) {
             providerRepository.save(existing);
-            log.info("Updated blank Aliyun CosyVoice model configuration from environment");
+            log.info("Repaired incomplete or placeholder Aliyun CosyVoice configuration from environment");
         }
 
         if (!skillRepository.existsByCode("aliyun_cosyvoice_v1")) {
@@ -180,13 +181,14 @@ public class AliyunProviderSeeder implements ApplicationRunner {
         }
     }
 
-    private boolean fillBlankProviderConfig(AiProviderConfig config,
-                                            String baseUrl,
-                                            String apiKey,
-                                            String model,
-                                            int timeoutSeconds) {
+    private boolean repairProviderConfig(AiProviderConfig config,
+                                         String baseUrl,
+                                         String apiKey,
+                                         String model,
+                                         int timeoutSeconds) {
         boolean changed = false;
-        if (isBlank(config.getBaseUrl()) && baseUrl != null) {
+        if (!ProviderConfigGuard.isUsableBaseUrl(config.getBaseUrl())
+                && ProviderConfigGuard.isUsableBaseUrl(baseUrl)) {
             config.setBaseUrl(baseUrl);
             changed = true;
         }
@@ -206,10 +208,13 @@ public class AliyunProviderSeeder implements ApplicationRunner {
             config.setTimeoutSeconds(timeoutSeconds);
             changed = true;
         }
-        if (changed
-                && !isBlank(config.getBaseUrl())
+        boolean complete = ProviderConfigGuard.isUsableBaseUrl(config.getBaseUrl())
                 && !isBlank(config.getApiKey())
-                && !isBlank(config.getModelName())) {
+                && !isBlank(config.getModelName());
+        if (!complete && Boolean.TRUE.equals(config.getOnline())) {
+            config.setOnline(false);
+            changed = true;
+        } else if (changed && complete) {
             config.setOnline(true);
         }
         return changed;
@@ -217,7 +222,7 @@ public class AliyunProviderSeeder implements ApplicationRunner {
 
     private String resolveBaseUrl(String configuredBaseUrl, String workspaceId) {
         String baseUrl = trimToNull(configuredBaseUrl);
-        if (baseUrl != null) {
+        if (ProviderConfigGuard.isUsableBaseUrl(baseUrl)) {
             return baseUrl.endsWith("/")
                     ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
         }
@@ -225,7 +230,8 @@ public class AliyunProviderSeeder implements ApplicationRunner {
         if (workspace == null) {
             return null;
         }
-        return "https://" + workspace + ".cn-beijing.maas.aliyuncs.com";
+        String derived = "https://" + workspace + ".cn-beijing.maas.aliyuncs.com";
+        return ProviderConfigGuard.isUsableBaseUrl(derived) ? derived : null;
     }
 
     private String trimToNull(String value) {
