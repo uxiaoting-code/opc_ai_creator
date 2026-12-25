@@ -1,13 +1,17 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:video_player/video_player.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
-import '../creator_flow_provider.dart';
+import '../../data/models/task_model.dart';
+import '../../data/repositories/task_repository.dart';
+import '../data/creator_agent_skill_repository.dart';
 import '../data/creator_ai_repository.dart';
 import '../models/creator_ai.dart';
 import '../models/creator_workflow.dart';
@@ -21,14 +25,20 @@ class CreatorAiAssistantPage extends StatefulWidget {
 }
 
 class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
+  static const _originalRewritePrompt =
+      '请把刚才的方案改成完全原创的科幻重甲反派角色，不参考任何现有影视、游戏或动漫角色；'
+      '移除紫色皮肤、无限宝石手套等现有作品特征，其他构图和光影要求尽量保留。'
+      '先给我新计划，不要自动执行。';
   final _input = TextEditingController();
+  final _inputFocus = FocusNode();
   final _scroll = ScrollController();
   final List<_AssistantMessage> _messages = [
     const _AssistantMessage(
       role: _AssistantRole.assistant,
       text:
           '我是 AI 创作助手。你可以随意描述任务，例如“参考最近商单做一张主图，'
-          '再用这张图生成1秒视频，同时查一下余额”。我会先给出计划，确认后自动执行。',
+          '再用这张图生成1秒视频，同时查一下余额”。接单不会锁定助手；'
+          '需要参考商单时再点“参考商单”。我会先给出计划，确认后自动执行。',
     ),
   ];
   String? _sessionNo;
@@ -37,6 +47,7 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
   bool _sending = false;
   Timer? _workflowTimer;
   int? _workflowMessageIndex;
+  final Map<int, Timer> _agentSkillTimers = {};
   int? _chatProviderId;
   int? _imageProviderId;
   int? _imageSkillId;
@@ -44,6 +55,8 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
   int? _videoSkillId;
   int? _audioProviderId;
   int? _audioSkillId;
+  List<Map<String, dynamic>> _agentSkills = const [];
+  String? _selectedAgentSkillCode;
   CreatorAiRecentWork? _referenceWork;
   CreatorAiRecentOrder? _referenceOrder;
 
@@ -51,27 +64,34 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
   void initState() {
     super.initState();
     _loadOptions();
+    _loadAgentSkills();
   }
 
   @override
   void dispose() {
     _workflowTimer?.cancel();
+    for (final timer in _agentSkillTimers.values) {
+      timer.cancel();
+    }
+    _agentSkillTimers.clear();
+    _inputFocus.dispose();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
-  int? get _orderId {
-    final work = context.read<CreatorFlowProvider>().workContext;
-    if (work?.canGenerate == true && work?.order != null) {
-      return work!.order!.id;
-    }
-    return null;
+  String get _contextLabel {
+    final order = _referenceOrder;
+    return order == null
+        ? '自由创作 · 接单状态不会锁定助手'
+        : '参考商单：${order.title}';
   }
 
-  String get _contextLabel {
-    final order = context.watch<CreatorFlowProvider>().currentOrder;
-    return order == null ? '自由创作' : '已绑定当前订单：${order.title}';
+  int? get _explicitAcceptedOrderId {
+    final order = _referenceOrder;
+    if (order == null) return null;
+    final status = order.acceptanceStatus.toUpperCase();
+    return status == 'ACCEPTED' || status == 'REJECTED' ? order.orderId : null;
   }
 
   Future<void> _loadOptions() async {
@@ -92,12 +112,11 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
         _audioProviderId =
             _retainModelId(options.audioModels, _audioProviderId) ??
             _preferredModelId(options.audioModels);
-        _imageSkillId = _retainSkillId(options.imageSkills, _imageSkillId) ??
-            (options.imageSkills.isEmpty ? null : options.imageSkills.first.id);
-        _videoSkillId = _retainSkillId(options.videoSkills, _videoSkillId) ??
-            (options.videoSkills.isEmpty ? null : options.videoSkills.first.id);
-        _audioSkillId = _retainSkillId(options.audioSkills, _audioSkillId) ??
-            (options.audioSkills.isEmpty ? null : options.audioSkills.first.id);
+        // 创作线路默认保持“自动线路”，由后端根据用户原话匹配；
+        // 只有用户在生成配置里明确选择后，才把线路 ID 随请求发送。
+        _imageSkillId = _retainSkillId(options.imageSkills, _imageSkillId);
+        _videoSkillId = _retainSkillId(options.videoSkills, _videoSkillId);
+        _audioSkillId = _retainSkillId(options.audioSkills, _audioSkillId);
         _loadingOptions = false;
       });
     } on ApiException catch (error) {
@@ -105,6 +124,24 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
       setState(() => _loadingOptions = false);
       _showError(error.message);
     }
+  }
+
+  Future<void> _loadAgentSkills() async {
+    try {
+      final skills = await context.read<CreatorAgentSkillRepository>().list();
+      if (mounted) setState(() => _agentSkills = skills);
+    } on ApiException {
+      // 技能目录不可用时不阻塞通用 AI 助手。
+    }
+  }
+
+  String get _agentSkillLabel {
+    final code = _selectedAgentSkillCode;
+    if (code == null) return '通用助手';
+    for (final skill in _agentSkills) {
+      if (skill['code'] == code) return skill['name'] as String? ?? code;
+    }
+    return code;
   }
 
   Future<void> _send([String? preset]) async {
@@ -118,19 +155,225 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
     _scrollToBottom();
 
     try {
-      await _sendAssistant(text);
+      if (_selectedAgentSkillCode == null) {
+        await _sendAssistant(text);
+      } else {
+        await _sendAgentSkill(text);
+      }
     } on ApiException catch (error) {
       _showError(error.message);
+    } catch (error) {
+      _showError('AI 助手执行失败：$error');
     } finally {
       if (mounted) setState(() => _sending = false);
     }
+  }
+
+  Future<void> _sendAgentSkill(String text) async {
+    final code = _selectedAgentSkillCode;
+    if (code == null) return;
+    final result = await context.read<CreatorAgentSkillRepository>().run(
+          code: code,
+          message: text,
+          orderId: _explicitAcceptedOrderId,
+          providerConfigId: _chatProviderId,
+        );
+    if (!mounted) return;
+    setState(() {
+      _messages.add(
+        _AssistantMessage(
+          role: _AssistantRole.assistant,
+          text: result['reply'] as String? ?? '方案已生成',
+          mock: result['mock'] == true,
+          agentSkillRun: result,
+        ),
+      );
+    });
+    _scrollToBottom();
+  }
+
+  Future<void> _confirmAgentSkill(_AssistantMessage message) async {
+    final run = message.agentSkillRun;
+    if (run == null || _sending) return;
+    final messageIndex = _messages.indexOf(message);
+    if (messageIndex < 0) return;
+    final plan = run['plan'] is Map
+        ? Map<String, dynamic>.from(run['plan'] as Map)
+        : <String, dynamic>{};
+    final list = (plan['recommendations'] as List? ?? const [])
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+    if (list.isEmpty) return _showError('技能方案中没有可执行推荐');
+    final item = list.first;
+    final styleId = (item['styleId'] as num?)?.toInt();
+    final modelId = (item['providerConfigId'] as num?)?.toInt();
+    if (styleId == null || modelId == null) {
+      return _showError('方案缺少可用风格或模型，请重新运行技能');
+    }
+    setState(() => _sending = true);
+    try {
+      final raw = await context.read<CreatorAgentSkillRepository>().confirm(
+            runNo: run['runNo'] as String,
+            styleId: styleId,
+            providerConfigId: modelId,
+            prompt: item['prompt'] as String? ?? '',
+            negativePrompt: item['negativePrompt'] as String?,
+            params: item['params'] is Map
+                ? Map<String, dynamic>.from(item['params'] as Map)
+                : null,
+          );
+      if (!mounted) return;
+      final task = TaskModel.fromJson(raw);
+      _setAgentSkillTask(messageIndex, task);
+      _scrollToBottom();
+      _startAgentSkillPolling(messageIndex, task.id);
+    } on ApiException catch (error) {
+      _showError(error.message);
+    } catch (error) {
+      _showError('确认生成失败：$error');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  void _setAgentSkillTask(int messageIndex, TaskModel task) {
+    if (messageIndex < 0 || messageIndex >= _messages.length) return;
+    final current = _messages[messageIndex];
+    if (current.agentSkillRun == null) return;
+    setState(() {
+      _messages[messageIndex] = _AssistantMessage(
+        role: current.role,
+        text: current.text,
+        mock: current.mock,
+        agentSkillRun: current.agentSkillRun,
+        agentSkillTask: task,
+      );
+    });
+  }
+
+  void _startAgentSkillPolling(int messageIndex, int taskId) {
+    _agentSkillTimers.remove(messageIndex)?.cancel();
+    _agentSkillTimers[messageIndex] = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => _pollAgentSkill(messageIndex, taskId),
+    );
+    _pollAgentSkill(messageIndex, taskId);
+  }
+
+  Future<void> _pollAgentSkill(int messageIndex, int taskId) async {
+    try {
+      final fresh = await context.read<TaskRepository>().fetchDetail(taskId);
+      if (!mounted ||
+          messageIndex < 0 ||
+          messageIndex >= _messages.length ||
+          _messages[messageIndex].agentSkillRun == null) {
+        _agentSkillTimers.remove(messageIndex)?.cancel();
+        return;
+      }
+      final wasFinished =
+          _messages[messageIndex].agentSkillTask?.finished ?? false;
+      _setAgentSkillTask(messageIndex, fresh);
+      if (fresh.finished) {
+        _agentSkillTimers.remove(messageIndex)?.cancel();
+        if (!wasFinished) _scrollToBottom();
+        if (fresh.status == TaskStatus.success && fresh.hasResult) {
+          await _refreshGeneratedReference(
+            taskId: fresh.id,
+            resultUrl: fresh.resultUrl,
+          );
+        } else {
+          await _loadOptions();
+        }
+      }
+    } on ApiException catch (error) {
+      if (mounted) _showError(error.message);
+    }
+  }
+
+  Future<void> _refreshGeneratedReference({
+    int? taskId,
+    String? resultUrl,
+  }) async {
+    await _loadOptions();
+    if (!mounted) return;
+    CreatorAiRecentWork? generated;
+    for (final work in _options?.recentWorks ?? const <CreatorAiRecentWork>[]) {
+      if ((taskId != null && work.taskId == taskId) ||
+          (resultUrl != null &&
+              resultUrl.isNotEmpty &&
+              work.resourceUrl == resultUrl)) {
+        generated = work;
+        break;
+      }
+    }
+    if (generated != null) {
+      setState(() => _referenceWork = generated);
+    }
+  }
+
+  void _prefillAgentSkillRefine(TaskModel task) {
+    final prompt = task.prompt?.trim() ?? '';
+    final excerpt = prompt.length > 140
+        ? '${prompt.substring(0, 140)}…'
+        : prompt;
+    final prefix = excerpt.isEmpty
+        ? '请基于刚才的生成结果继续调整，生成一个新方案：'
+        : '请基于刚才的结果继续调整，原提示词：$excerpt。我的修改要求是：';
+    _input.value = TextEditingValue(
+      text: prefix,
+      selection: TextSelection.collapsed(offset: prefix.length),
+    );
+    _inputFocus.requestFocus();
+    _scrollToBottom();
+  }
+
+  Future<void> _openAgentSkillPicker() async {
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppColors.cream,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+          children: [
+            ListTile(
+              leading: const Icon(Icons.chat_bubble_outline_rounded),
+              title: const Text('通用助手'),
+              subtitle: const Text('自由对话，自动判断查询、创作计划等意图'),
+              trailing: _selectedAgentSkillCode == null
+                  ? const Icon(Icons.check_rounded, color: AppColors.sage)
+                  : null,
+              onTap: () => Navigator.pop(context, ''),
+            ),
+            ..._agentSkills.map((skill) => ListTile(
+                  leading: Text(
+                    skill['icon'] as String? ?? '✨',
+                    style: const TextStyle(fontSize: 22),
+                  ),
+                  title: Text(skill['name'] as String? ?? 'AI 技能'),
+                  subtitle: Text(skill['description'] as String? ?? ''),
+                  trailing: _selectedAgentSkillCode == skill['code']
+                      ? const Icon(Icons.check_rounded, color: AppColors.sage)
+                      : null,
+                  onTap: () =>
+                      Navigator.pop(context, skill['code'] as String),
+                )),
+          ],
+        ),
+      ),
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      _selectedAgentSkillCode = selected.isEmpty ? null : selected;
+    });
   }
 
   Future<void> _sendAssistant(String text) async {
     final result = await context.read<CreatorAiRepository>().assistant(
       message: text,
       sessionNo: _sessionNo,
-      orderId: _orderId,
       chatProviderConfigId: _chatProviderId,
       imageProviderConfigId: _imageProviderId,
       imageSkillId: _imageSkillId,
@@ -573,7 +816,7 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
       if (seen.add(order.orderId)) orders.add(order);
     }
     if (orders.isEmpty) {
-      _showError('还没有最近接单记录，可以先在接单大厅选择商单');
+      _showError('还没有可选商单，可以先在接单大厅找商单');
       return;
     }
     final selectedId = await showModalBottomSheet<int>(
@@ -715,7 +958,16 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
       _replaceWorkflow(workflow);
       if (workflow.finished) {
         _workflowTimer?.cancel();
-        await _loadOptions();
+        if (workflow.imageTaskId != null &&
+            workflow.imageResultUrl != null &&
+            workflow.imageResultUrl!.isNotEmpty) {
+          await _refreshGeneratedReference(
+            taskId: workflow.imageTaskId,
+            resultUrl: workflow.imageResultUrl,
+          );
+        } else {
+          await _loadOptions();
+        }
       }
     } on ApiException catch (error) {
       if (mounted) _showError(error.message);
@@ -804,6 +1056,12 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
                       runSpacing: 7,
                       children: [
                         _ConfigChip(
+                          icon: Icons.auto_fix_high_rounded,
+                          label: '技能 $_agentSkillLabel',
+                          active: _selectedAgentSkillCode != null,
+                          onTap: _openAgentSkillPicker,
+                        ),
+                        _ConfigChip(
                           icon: Icons.image_outlined,
                           label:
                               '图片 ${_modelLabel(_options!.imageModels, _imageProviderId)}',
@@ -833,7 +1091,7 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
                           icon: Icons.receipt_long_outlined,
                           label: _referenceOrder == null
                               ? '参考商单'
-                              : '商单 ${_referenceOrder!.title}',
+                              : '参考 ${_referenceOrder!.title}',
                           active: _referenceOrder != null,
                           onTap: _openReferenceOrderPicker,
                         ),
@@ -863,6 +1121,27 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
                     busy: _sending,
                     onConfirm: () => _confirmWorkflow(message.workflow!),
                     onCancel: () => _cancelWorkflow(message.workflow!),
+                    onRewriteOriginal: () {
+                      _send(_originalRewritePrompt);
+                    },
+                  );
+                }
+                if (message.agentSkillRun != null) {
+                  return _AgentSkillChatCard(
+                    run: message.agentSkillRun!,
+                    task: message.agentSkillTask,
+                    busy: _sending,
+                    onConfirm: () => _confirmAgentSkill(message),
+                    onOpenResult: () {
+                      final task = message.agentSkillTask;
+                      if (task != null) {
+                        context.push('/result', extra: task);
+                      }
+                    },
+                    onContinueEditing: () {
+                      final task = message.agentSkillTask;
+                      if (task != null) _prefillAgentSkillRefine(task);
+                    },
                   );
                 }
                 return _MessageBubble(message: message);
@@ -870,7 +1149,12 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
             ),
           ),
           if (_sending) const LinearProgressIndicator(minHeight: 2),
-          _Composer(controller: _input, sending: _sending, onSend: _send),
+          _Composer(
+            controller: _input,
+            focusNode: _inputFocus,
+            sending: _sending,
+            onSend: _send,
+          ),
         ],
       ),
     );
@@ -885,12 +1169,16 @@ class _AssistantMessage {
     required this.text,
     this.mock = false,
     this.workflow,
+    this.agentSkillRun,
+    this.agentSkillTask,
   });
 
   final _AssistantRole role;
   final String text;
   final bool mock;
   final CreatorAiWorkflow? workflow;
+  final Map<String, dynamic>? agentSkillRun;
+  final TaskModel? agentSkillTask;
 }
 
 class _AiGenerationSelection {
@@ -947,6 +1235,267 @@ class _AiGenerationSelection {
   }
 
   static const Object _unset = Object();
+}
+
+class _AgentSkillChatCard extends StatelessWidget {
+  const _AgentSkillChatCard({
+    required this.run,
+    required this.task,
+    required this.busy,
+    required this.onConfirm,
+    required this.onOpenResult,
+    required this.onContinueEditing,
+  });
+
+  final Map<String, dynamic> run;
+  final TaskModel? task;
+  final bool busy;
+  final VoidCallback onConfirm;
+  final VoidCallback onOpenResult;
+  final VoidCallback onContinueEditing;
+
+  @override
+  Widget build(BuildContext context) {
+    final task = this.task;
+    final plan = run['plan'] is Map
+        ? Map<String, dynamic>.from(run['plan'] as Map)
+        : <String, dynamic>{};
+    final recommendations = (plan['recommendations'] as List? ?? const [])
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+    final trace = (run['toolTrace'] as List? ?? const [])
+        .map((item) => item.toString())
+        .toList();
+    final first = recommendations.isEmpty ? null : recommendations.first;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+        border: Border.all(color: AppColors.sage.withValues(alpha: 0.2)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.auto_fix_high_rounded, color: AppColors.gold),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  run['reply'] as String? ?? '技能方案已生成',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+              if (run['mock'] == true)
+                const Text(
+                  'Mock',
+                  style: TextStyle(fontSize: 10, color: AppColors.taupe),
+                ),
+            ],
+          ),
+          if (trace.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              '已调用：${trace.join(' → ')}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+          if (task == null && first != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              first['title'] as String? ?? '推荐方案',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: 5),
+            Text(first['prompt'] as String? ?? ''),
+            const SizedBox(height: 5),
+            Text(
+              '风格 ${first['styleName'] ?? first['styleCode'] ?? first['styleId'] ?? '自动'}'
+              ' · 模型 ${first['modelName'] ?? first['providerConfigId'] ?? '自动'}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if ((first['reason'] as String? ?? '').isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Text(
+                '理由：${first['reason']}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton(
+                onPressed: busy ? null : onConfirm,
+                child: Text(busy ? '处理中…' : '确认并生成'),
+              ),
+            ),
+          ],
+          if (task != null)
+            _AgentSkillTaskPanel(
+              task: task,
+              planTitle: first?['title'] as String?,
+              busy: busy,
+              onOpenResult: onOpenResult,
+              onContinueEditing: onContinueEditing,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AgentSkillTaskPanel extends StatelessWidget {
+  const _AgentSkillTaskPanel({
+    required this.task,
+    required this.planTitle,
+    required this.busy,
+    required this.onOpenResult,
+    required this.onContinueEditing,
+  });
+
+  final TaskModel task;
+  final String? planTitle;
+  final bool busy;
+  final VoidCallback onOpenResult;
+  final VoidCallback onContinueEditing;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = switch (task.status) {
+      TaskStatus.success => AppColors.sage,
+      TaskStatus.failed => AppColors.statusFailed,
+      TaskStatus.canceled => AppColors.taupe,
+      _ => AppColors.gold,
+    };
+    final icon = switch (task.status) {
+      TaskStatus.success => Icons.check_circle_rounded,
+      TaskStatus.failed => Icons.error_rounded,
+      TaskStatus.canceled => Icons.remove_circle_outline_rounded,
+      _ => Icons.hourglass_top_rounded,
+    };
+    final hint = switch (task.status) {
+      TaskStatus.success =>
+        '结果已回到当前对话并设为参考，可直接说“基于这个生成视频”，或继续输入修改要求。',
+      TaskStatus.failed => '可以直接在下方修改描述，再让助手继续处理。',
+      TaskStatus.canceled => '任务已取消，可在下方重新描述需求。',
+      _ => '任务已在后台执行，完成结果会直接更新在这里。',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.07),
+            borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+            border: Border.all(color: color.withValues(alpha: 0.22)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, color: color, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          task.displayStatusLabel,
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        if (planTitle != null && planTitle!.isNotEmpty)
+                          Text(
+                            '执行方案：$planTitle',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (task.status.isActive)
+                    const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  if (task.durationLabel != null)
+                    Text(
+                      task.durationLabel!,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                ],
+              ),
+              if (task.status.isActive) ...[
+                const SizedBox(height: 10),
+                LinearProgressIndicator(
+                  value: task.progress > 0 && task.progress < 100
+                      ? task.progressRatio
+                      : null,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  task.progress > 0 ? '当前进度 ${task.progress}%' : '正在排队执行',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+              if (task.status == TaskStatus.success &&
+                  task.displayImageUrl != null) ...[
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                  child: Image.network(
+                    AppConfig.resolveAssetUrl(task.displayImageUrl!),
+                    width: double.infinity,
+                    height: 190,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => const SizedBox(
+                      height: 90,
+                      child: Center(child: Text('结果预览失败，可查看完整结果')),
+                    ),
+                  ),
+                ),
+              ],
+              if (task.status == TaskStatus.failed) ...[
+                const SizedBox(height: 10),
+                Text(
+                  task.errorMsg ?? '任务生成失败',
+                  style: const TextStyle(color: AppColors.statusFailed),
+                ),
+              ],
+              const SizedBox(height: 8),
+              Text(hint, style: Theme.of(context).textTheme.bodySmall),
+              if (task.finished) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : onOpenResult,
+                      icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                      label: const Text('查看完整结果'),
+                    ),
+                    TextButton.icon(
+                      onPressed: busy ? null : onContinueEditing,
+                      icon: const Icon(Icons.edit_outlined, size: 17),
+                      label: Text(
+                        task.status == TaskStatus.failed ? '修改后重试' : '继续修改',
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _ConfigChip extends StatelessWidget {
@@ -1095,15 +1644,20 @@ class _WorkflowChatCard extends StatelessWidget {
     required this.busy,
     required this.onConfirm,
     required this.onCancel,
+    required this.onRewriteOriginal,
   });
 
   final CreatorAiWorkflow workflow;
   final bool busy;
   final VoidCallback onConfirm;
   final VoidCallback onCancel;
+  final VoidCallback onRewriteOriginal;
 
   @override
   Widget build(BuildContext context) {
+    final errorText = workflow.errorMsg ?? '';
+    final copyrightBlocked = errorText.toLowerCase().contains('copyright')
+        || errorText.contains('版权');
     final wallet = workflow.walletSnapshot;
     final resources = <String>[
       if (workflow.imageProviderName != null)
@@ -1226,6 +1780,14 @@ class _WorkflowChatCard extends StatelessWidget {
               style: const TextStyle(color: AppColors.statusFailed),
             ),
           ],
+          if (copyrightBlocked) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: busy ? null : onRewriteOriginal,
+              icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
+              label: const Text('改为原创角色重新规划'),
+            ),
+          ],
           if (workflow.succeeded) ...[
             const SizedBox(height: 10),
             if (workflow.imageResultUrl != null)
@@ -1250,10 +1812,14 @@ class _WorkflowChatCard extends StatelessWidget {
               ),
             ],
             if (workflow.videoResultUrl != null) ...[
-              const SizedBox(height: 8),
-              SelectableText(
-                '视频：${AppConfig.resolveAssetUrl(workflow.videoResultUrl)}',
-                style: Theme.of(context).textTheme.bodySmall,
+              const SizedBox(height: 12),
+              Text(
+                '生成视频',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 7),
+              _InlineVideoResult(
+                url: AppConfig.resolveAssetUrl(workflow.videoResultUrl!),
               ),
             ],
           ],
@@ -1279,6 +1845,175 @@ class _WorkflowChatCard extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _InlineVideoResult extends StatefulWidget {
+  const _InlineVideoResult({required this.url});
+
+  final String url;
+
+  @override
+  State<_InlineVideoResult> createState() => _InlineVideoResultState();
+}
+
+class _InlineVideoResultState extends State<_InlineVideoResult> {
+  VideoPlayerController? _controller;
+  bool _loading = true;
+  bool _playing = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _InlineVideoResult oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _controller?.dispose();
+      _controller = null;
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    final controller = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+    _controller = controller;
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _playing = false;
+        _error = null;
+      });
+    }
+    try {
+      await controller.initialize();
+      await controller.setLooping(true);
+      if (!mounted || _controller != controller) {
+        await controller.dispose();
+        return;
+      }
+      setState(() => _loading = false);
+    } catch (_) {
+      if (!mounted || _controller != controller) {
+        await controller.dispose();
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _error = '视频预览加载失败';
+      });
+    }
+  }
+
+  Future<void> _togglePlayback() async {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    if (controller.value.isPlaying) {
+      await controller.pause();
+      if (mounted) setState(() => _playing = false);
+      return;
+    }
+    if (controller.value.position >= controller.value.duration) {
+      await controller.seekTo(Duration.zero);
+    }
+    await controller.play();
+    if (mounted) setState(() => _playing = true);
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      child: Container(
+        height: 220,
+        width: double.infinity,
+        color: const Color(0xFF151412),
+        child: _loading
+            ? const Center(
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: Colors.white,
+                ),
+              )
+            : _error != null || controller == null || !controller.value.isInitialized
+                ? Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          Icons.broken_image_outlined,
+                          color: Colors.white70,
+                          size: 32,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _error ?? '视频暂不可预览',
+                          style: const TextStyle(color: Colors.white70),
+                        ),
+                      ],
+                    ),
+                  )
+                : GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _togglePlayback,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Center(
+                          child: AspectRatio(
+                            aspectRatio: controller.value.aspectRatio > 0
+                                ? controller.value.aspectRatio
+                                : 16 / 9,
+                            child: VideoPlayer(controller),
+                          ),
+                        ),
+                        if (!_playing)
+                          Center(
+                            child: Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.5),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.play_arrow_rounded,
+                                color: Colors.white,
+                                size: 34,
+                              ),
+                            ),
+                          ),
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: VideoProgressIndicator(
+                            controller,
+                            allowScrubbing: true,
+                            colors: const VideoProgressColors(
+                              playedColor: AppColors.sage,
+                              bufferedColor: Colors.white38,
+                              backgroundColor: Colors.white24,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
       ),
     );
   }
@@ -1322,11 +2057,13 @@ String _fen(Object? value) {
 class _Composer extends StatelessWidget {
   const _Composer({
     required this.controller,
+    required this.focusNode,
     required this.sending,
     required this.onSend,
   });
 
   final TextEditingController controller;
+  final FocusNode focusNode;
   final bool sending;
   final ValueChanged<String> onSend;
 
@@ -1348,6 +2085,7 @@ class _Composer extends StatelessWidget {
             Expanded(
               child: TextField(
                 controller: controller,
+                focusNode: focusNode,
                 minLines: 1,
                 maxLines: 4,
                 maxLength: 4000,

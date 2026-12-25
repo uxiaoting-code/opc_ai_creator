@@ -14,7 +14,7 @@ public class LangChain4jProperties {
     private String apiKey = "";
     private String modelName = "gpt-4o-mini";
     private double temperature = 0.3;
-    private int maxOutputTokens = 1200;
+    private int maxOutputTokens = 4096;
     private int timeoutSeconds = 60;
     private int memoryWindow = 12;
     private boolean mockFallbackEnabled = true;

@@ -170,7 +170,7 @@ class PrototypeWorksGrid extends StatelessWidget {
         final item = items[index];
         final rawUrl = item.coverUrl?.isNotEmpty == true
             ? item.coverUrl!
-            : item.resourceUrl;
+            : (item.isVideo ? '' : item.resourceUrl);
         final url = AppConfig.resolveAssetUrl(rawUrl);
         final fallback = ArtworkPreview(
           mode: item.isVideo ? CreationMode.video : CreationMode.image,

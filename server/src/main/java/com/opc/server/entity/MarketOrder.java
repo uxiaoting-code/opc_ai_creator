@@ -104,4 +104,21 @@ public class MarketOrder extends BaseEntity {
             status = MarketOrderStatus.COMPLETED;
         }
     }
+
+    /**
+     * 放弃/过期时释放一个已占名额。
+     * 仅当订单之前因为名额占满变成 COMPLETED，且现在仍有时间、不是 CLOSED 时恢复 OPEN。
+     */
+    public void releaseOneSlot(LocalDateTime now) {
+        int current = tasksTaken == null ? 0 : tasksTaken;
+        if (current > 0) {
+            tasksTaken = current - 1;
+        }
+        int total = tasksTotal == null ? 0 : tasksTotal;
+        if (status == MarketOrderStatus.COMPLETED
+                && tasksTaken < total
+                && !isExpired(now)) {
+            status = MarketOrderStatus.OPEN;
+        }
+    }
 }

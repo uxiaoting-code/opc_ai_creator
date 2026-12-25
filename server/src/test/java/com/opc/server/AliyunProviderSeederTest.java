@@ -81,4 +81,56 @@ class AliyunProviderSeederTest {
         assertThat(tts.getTimeoutSeconds()).isEqualTo(120);
         assertThat(tts.getOnline()).isTrue();
     }
+
+    @Test
+    void repairsPlaceholderBaseUrlsInsteadOfKeepingThemOnline() {
+        AiProviderConfigRepository providerRepository = mock(AiProviderConfigRepository.class);
+        SkillRepository skillRepository = mock(SkillRepository.class);
+        AiProviderConfig video = AiProviderConfig.builder()
+                .name("可灵AI视频·阿里云百炼")
+                .type("VIDEO")
+                .channel("ALIYUN-KLING-VIDEO")
+                .providerImpl(ProviderNames.ALIYUN_VIDEO)
+                .baseUrl("https://api.example.com/v1/generate")
+                .apiKey("db-video-key")
+                .modelName("kling/kling-v3-omni-video-generation")
+                .timeoutSeconds(600)
+                .online(true)
+                .deleted(false)
+                .build();
+        AiProviderConfig tts = AiProviderConfig.builder()
+                .name("CosyVoice TTS·阿里云百炼")
+                .type("AUDIO")
+                .channel("ALIYUN-COSYVOICE")
+                .providerImpl(ProviderNames.ALIYUN_TTS)
+                .baseUrl("https://api.example.com/v1/generate")
+                .apiKey("db-tts-key")
+                .modelName("cosyvoice-v3-plus")
+                .timeoutSeconds(180)
+                .online(true)
+                .deleted(false)
+                .build();
+        when(providerRepository.findByChannelAndDeletedFalse("ALIYUN-KLING-VIDEO"))
+                .thenReturn(Optional.of(video));
+        when(providerRepository.findByChannelAndDeletedFalse("ALIYUN-COSYVOICE"))
+                .thenReturn(Optional.of(tts));
+
+        AliyunKlingVideoProperties videoProperties = new AliyunKlingVideoProperties();
+        videoProperties.setEnabled(true);
+        videoProperties.setWorkspaceId("ws-real");
+        AliyunCosyVoiceTtsProperties ttsProperties = new AliyunCosyVoiceTtsProperties();
+        ttsProperties.setEnabled(true);
+        ttsProperties.setWorkspaceId("ws-real");
+
+        new AliyunProviderSeeder(
+                providerRepository, skillRepository, videoProperties, ttsProperties)
+                .run(mock(ApplicationArguments.class));
+
+        assertThat(video.getBaseUrl())
+                .isEqualTo("https://ws-real.cn-beijing.maas.aliyuncs.com");
+        assertThat(tts.getBaseUrl())
+                .isEqualTo("https://ws-real.cn-beijing.maas.aliyuncs.com");
+        assertThat(video.getOnline()).isTrue();
+        assertThat(tts.getOnline()).isTrue();
+    }
 }

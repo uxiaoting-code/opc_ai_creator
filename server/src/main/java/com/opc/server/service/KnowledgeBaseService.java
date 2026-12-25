@@ -28,12 +28,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -66,7 +64,6 @@ public class KnowledgeBaseService {
     private final KbDocumentRepository documentRepository;
     private final KbChunkRepository chunkRepository;
     private final AgentRepository agentRepository;
-    private volatile HttpClient httpClient;
 
     public KnowledgeBaseService(KnowledgeBaseRepository kbRepository,
                                 KbDocumentRepository documentRepository,
@@ -76,23 +73,6 @@ public class KnowledgeBaseService {
         this.documentRepository = documentRepository;
         this.chunkRepository = chunkRepository;
         this.agentRepository = agentRepository;
-    }
-
-    private HttpClient httpClient() {
-        HttpClient client = httpClient;
-        if (client == null) {
-            synchronized (this) {
-                client = httpClient;
-                if (client == null) {
-                    client = HttpClient.newBuilder()
-                            .connectTimeout(Duration.ofSeconds(10))
-                            .followRedirects(HttpClient.Redirect.NORMAL)
-                            .build();
-                    httpClient = client;
-                }
-            }
-        }
-        return client;
     }
 
     // =========================================================================
@@ -453,23 +433,34 @@ public class KnowledgeBaseService {
     // =========================================================================
 
     private String fetchUrl(String url) {
+        HttpURLConnection connection = null;
         try {
-            HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-                    .timeout(Duration.ofSeconds(15))
-                    .GET()
-                    .build();
-            HttpResponse<String> response = httpClient().send(request,
-                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
+            connection.setRequestMethod("GET");
+            connection.setInstanceFollowRedirects(true);
+            connection.setConnectTimeout(10_000);
+            connection.setReadTimeout(15_000);
+            int status = connection.getResponseCode();
+            if (status < 200 || status >= 300) {
                 throw new BizException(ErrorCode.KB_DOCUMENT_PARSE_FAILED,
-                        "抓取失败：HTTP " + response.statusCode());
+                        "抓取失败：HTTP " + status);
             }
-            return response.body();
+            InputStream stream = connection.getInputStream();
+            if (stream == null) {
+                return "";
+            }
+            try (stream) {
+                return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+            }
         } catch (BizException e) {
             throw e;
         } catch (Exception e) {
             throw new BizException(ErrorCode.KB_DOCUMENT_PARSE_FAILED,
                     "抓取失败：" + e.getMessage());
+        } finally {
+            if (connection != null) {
+                connection.disconnect();
+            }
         }
     }
 

@@ -251,6 +251,16 @@
 - [x] MCP Streamable HTTP/旧 SSE 传输改用 `HttpURLConnection`，避开当前 Windows/JDK 的 HttpClient 自管道兼容问题。
 - [x] OPC 对外只读 MCP Server：新增 `/mcp` Streamable HTTP、PAT 令牌（只存哈希）、5 类只读 Scope、8 个用户隔离工具、限流和调用审计。
 - [x] Flutter「我的 → 开发者接入」支持创建/复制/吊销只读 PAT，页面不可执行任何写操作。
+- [x] 新 Agent Skill 第一版：独立 `t_ai_skill_*`、版本/Manifest/工具白名单、真实 LangChain 工具调用、Mock 演示、运行记录。
+- [x] 首个“商单视觉导演” Skill：读取订单/创作预设/模型，输出结构化方案，用户确认后调用 Harness；旧 `t_skill` 名称与语义保持不变。
+- [x] Flutter 创作首页新增「AI 技能」入口，支持选择技能、运行方案和确认生成。
+- [x] admin-web 新增「创作风格」页面（旧 `t_skill` 创建/编辑/复制/上线/下线）和「AI 技能」页面（Instructions/Manifest/版本/发布/下线）。
+- [x] Agent Skill 优化：发布版与草稿版分离、Manifest Style/动作/模型/轮次约束、MCP 白名单接入、确认行锁防重、工具调用轨迹和 Flutter 方案信息增强。
+- [x] Agent Skill 用户入口合并进 AI 创作助手：统一会话选择技能、方案卡片内确认生成；独立运行页退出创作首页；细化运行失败错误信息。
+- [x] 修复真实 Chat 模型返回非法/截断 JSON 导致 Skill 直接失败：增加一次 JSON 修复请求和规则降级方案，并明确标记降级原因。
+- [x] 接单支持主动“放弃接单”：仅制作中/驳回待修改可放弃，释放订单名额并回到接单大厅；待审核/已通过不可放弃，放弃后同一用户可重新接取该订单。
+- [x] 修复 Agent Skill 真实模型方案被 1200 Token 截断：提高到 4096，收紧 JSON 根字段并两阶段整理；DeepSeek 实测 `mock=false` 返回可执行方案。
+- [x] 视频生成稳定性兜底：真实视频 Provider 遇到未激活/额度/限流等上游失败时，自动用参考图生成本地可播放展示视频；失败任务重试成功后，AI 工作流卡片自动恢复为成功。
 - [ ] 完成 P0-11 最终端到端复验。
 
 ### D.1 P0 状态一致性整改（2026-11-05）

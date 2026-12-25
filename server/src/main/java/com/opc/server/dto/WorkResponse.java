@@ -38,6 +38,13 @@ public record WorkResponse(
 ) {
 
     public static WorkResponse from(Work work) {
+        return from(work, work == null ? null : work.getCoverUrl());
+    }
+
+    /**
+     * 允许查询层补充展示封面，不修改作品实体本身。
+     */
+    public static WorkResponse from(Work work, String coverUrl) {
         if (work == null) {
             return null;
         }
@@ -47,7 +54,7 @@ public record WorkResponse(
                 work.getTaskId(),
                 work.getTitle(),
                 work.getType() == null ? null : work.getType().getValue(),
-                work.getCoverUrl(),
+                coverUrl,
                 work.getResourceUrl(),
                 work.getPrompt(),
                 work.getNegativePrompt(),

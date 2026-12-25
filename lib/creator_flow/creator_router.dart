@@ -15,6 +15,7 @@ import 'pages/ai_assistant_page.dart';
 import 'pages/ai_workflow_page.dart';
 import 'pages/create_home_page.dart';
 import 'pages/creator_access_tokens_page.dart';
+import 'pages/creator_agent_skills_page.dart';
 import 'pages/creator_works_page.dart';
 import 'pages/creation_pages.dart';
 import 'pages/login_page.dart';
@@ -167,6 +168,10 @@ class CreatorRouter {
       GoRoute(
         path: '/ai/assistant',
         builder: (context, state) => const CreatorAiAssistantPage(),
+      ),
+      GoRoute(
+        path: '/ai/skills',
+        builder: (context, state) => const CreatorAgentSkillsPage(),
       ),
       GoRoute(
         path: '/profile/access-tokens',

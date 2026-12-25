@@ -8,6 +8,7 @@ import com.opc.server.ai.AiProvider;
 import com.opc.server.ai.AiTaskRequest;
 import com.opc.server.ai.AiTaskResult;
 import com.opc.server.ai.ProgressListener;
+import com.opc.server.ai.ProviderConfigGuard;
 import com.opc.server.ai.ProviderNames;
 import com.opc.server.storage.FileStorageService;
 import org.slf4j.Logger;
@@ -19,9 +20,6 @@ import org.springframework.stereotype.Component;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.HashMap;
@@ -71,7 +69,6 @@ public class StableDiffusionProvider implements AiProvider {
 
     private final FileStorageService storage;
     private final ObjectMapper objectMapper;
-    private final HttpClient httpClient;
 
     @Value("${opc.provider.stable-diffusion.base-url:http://127.0.0.1:7860}")
     private String baseUrl;
@@ -85,10 +82,6 @@ public class StableDiffusionProvider implements AiProvider {
     public StableDiffusionProvider(FileStorageService storage, ObjectMapper objectMapper) {
         this.storage = storage;
         this.objectMapper = objectMapper;
-        // 用 JDK 自带的 HttpClient，不额外引依赖
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(15))
-                .build();
     }
 
     @Override
@@ -104,7 +97,7 @@ public class StableDiffusionProvider implements AiProvider {
      */
     @Override
     public boolean isAvailable() {
-        return baseUrl != null && !baseUrl.isBlank();
+        return ProviderConfigGuard.isUsableBaseUrl(baseUrl);
     }
 
     @Override
@@ -120,20 +113,21 @@ public class StableDiffusionProvider implements AiProvider {
             listener.onProgress(10);
 
             String body = objectMapper.writeValueAsString(buildRequestBody(request));
-            HttpRequest.Builder builder = HttpRequest.newBuilder()
-                    .uri(URI.create(baseUrl + "/sdapi/v1/txt2img"))
-                    .header("Content-Type", "application/json")
-                    .timeout(Duration.ofSeconds(timeoutSeconds))
-                    .POST(HttpRequest.BodyPublishers.ofString(body));
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Content-Type", "application/json");
 
             if (apiKey != null && !apiKey.isBlank()) {
-                builder.header("Authorization", "Bearer " + apiKey);
+                headers.put("Authorization", "Bearer " + apiKey);
             }
 
             listener.onProgress(30);
 
-            HttpResponse<String> response = httpClient.send(
-                    builder.build(), HttpResponse.BodyHandlers.ofString());
+            LegacyHttpTransport.Response response = LegacyHttpTransport.send(
+                    "POST",
+                    URI.create(baseUrl + "/sdapi/v1/txt2img"),
+                    body,
+                    headers,
+                    Duration.ofSeconds(timeoutSeconds));
 
             if (response.statusCode() != 200) {
                 log.warn("SD 接口返回非 200: {} body={}", response.statusCode(), response.body());
@@ -158,9 +152,6 @@ public class StableDiffusionProvider implements AiProvider {
 
             return AiTaskResult.ok(url, url, elapsed);
 
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return AiTaskResult.fail("任务被中断");
         } catch (Exception e) {
             // 网络超时、限流、鉴权失败都走这里，转成业务失败交给 Harness 重试
             log.error("调用 SD 服务商失败 taskNo={}", request.taskNo(), e);

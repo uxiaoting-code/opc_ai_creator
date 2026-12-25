@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 把管理端启用的 MCP 工具动态映射成 LangChain4j 工具。
@@ -46,23 +47,37 @@ public final class McpLangChainToolProvider implements ToolProvider {
     private final McpService mcpService;
     private final AiToolCallLogRepository logRepository;
     private final ObjectMapper objectMapper;
+    private final Set<String> allowedToolKeys;
 
     public McpLangChainToolProvider(Long userId,
                                     Long sessionId,
                                     McpService mcpService,
                                     AiToolCallLogRepository logRepository,
                                     ObjectMapper objectMapper) {
+        this(userId, sessionId, mcpService, logRepository, objectMapper, null);
+    }
+
+    public McpLangChainToolProvider(Long userId,
+                                    Long sessionId,
+                                    McpService mcpService,
+                                    AiToolCallLogRepository logRepository,
+                                    ObjectMapper objectMapper,
+                                    Set<String> allowedToolKeys) {
         this.userId = userId;
         this.sessionId = sessionId;
         this.mcpService = mcpService;
         this.logRepository = logRepository;
         this.objectMapper = objectMapper;
+        this.allowedToolKeys = allowedToolKeys;
     }
 
     @Override
     public ToolProviderResult provideTools(ToolProviderRequest request) {
         Map<ToolSpecification, ToolExecutor> tools = new LinkedHashMap<>();
         for (McpTool tool : mcpService.listRunnableTools()) {
+            if (allowedToolKeys != null && !allowedToolKeys.contains(tool.getToolKey())) {
+                continue;
+            }
             ToolSpecification specification = ToolSpecification.builder()
                     .name(modelToolName(tool.getToolKey()))
                     .description(defaultIfBlank(

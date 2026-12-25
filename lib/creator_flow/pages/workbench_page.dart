@@ -3,7 +3,10 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/network/api_client.dart';
+import '../../core/network/api_exception.dart';
 import '../../core/theme/app_spacing.dart';
+import '../data/creator_order_repository.dart';
 import '../creator_flow_provider.dart';
 import '../creator_wallet_provider.dart';
 import '../models/creator_models.dart';
@@ -12,6 +15,52 @@ import '../widgets/creator_widgets.dart';
 
 class WorkbenchPage extends StatelessWidget {
   const WorkbenchPage({super.key});
+
+  Future<void> _abandon(
+    BuildContext context,
+    CreatorWorkContext work,
+    MarketOrder order,
+  ) async {
+    final orderId = order.id.startsWith('api-')
+        ? int.tryParse(order.id.substring(4))
+        : null;
+    if (orderId == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('放弃当前接单？'),
+        content: const Text(
+          '放弃后会释放订单名额并回到接单大厅，之后仍可重新接这个订单。'
+          '已经生成的素材会保留。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('继续制作'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('确认放弃'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    try {
+      await CreatorOrderRepository(context.read<ApiClient>()).abandon(orderId);
+      if (!context.mounted) return;
+      context.read<CreatorFlowProvider>().clearCurrentOrder();
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('已放弃接单，订单已回到接单大厅')));
+      context.go('/market');
+    } on ApiException catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -70,6 +119,19 @@ class WorkbenchPage extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 18),
+          if ((work?.canGenerate ?? false) &&
+              (work?.action == CreatorWorkAction.continueCreate ||
+                  work?.action == CreatorWorkAction.resubmit)) ...[
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => _abandon(context, work!, order),
+                icon: const Icon(Icons.link_off_rounded),
+                label: const Text('放弃接单'),
+              ),
+            ),
+            const SizedBox(height: 18),
+          ],
           if (work?.action == CreatorWorkAction.viewReview) ...[
             GlassPanel(
               backgroundColor: AppColors.gold.withValues(alpha: 0.08),

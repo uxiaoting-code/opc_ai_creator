@@ -115,10 +115,10 @@ public class AiWorkflowPlanner {
             steps.add(normalized);
         }
         if (steps.isEmpty()) return heuristicPlan(request);
-        return ensureReferenceWork(new AiWorkflowPlan(
+        return preferReferenceWorkVideo(ensureReferenceWork(new AiWorkflowPlan(
                 plan.title() == null || plan.title().isBlank() ? "AI 创作工作流" : plan.title(),
                 steps
-        ), request);
+        ), request), request);
     }
 
     private AiWorkflowPlan heuristicPlan(AiWorkflowPlanRequest request) {
@@ -193,7 +193,9 @@ public class AiWorkflowPlanner {
             ));
             previousKey = key;
         }
-        return ensureReferenceWork(new AiWorkflowPlan("AI 创作工作流", steps), request);
+        return preferReferenceWorkVideo(
+                ensureReferenceWork(new AiWorkflowPlan("AI 创作工作流", steps), request),
+                request);
     }
 
     private AiWorkflowPlan ensureReferenceWork(AiWorkflowPlan plan,
@@ -265,6 +267,73 @@ public class AiWorkflowPlanner {
                 step.speed(), step.format(), step.providerHint(), step.skillHint(),
                 workId, "IMAGE", step.keyword()
         );
+    }
+
+    /**
+     * 用户明确表示“基于这个/刚才那张”生成视频时，以已选中的最近作品为唯一视频参考，
+     * 移除模型误加的“重新生成底图”步骤，避免无意义地再出一张图片。
+     */
+    private AiWorkflowPlan preferReferenceWorkVideo(AiWorkflowPlan plan,
+                                                    AiWorkflowPlanRequest request) {
+        if (request.referenceWorkId() == null || plan == null || plan.steps() == null) {
+            return plan;
+        }
+        String lower = request.message() == null
+                ? "" : request.message().toLowerCase(Locale.ROOT);
+        boolean usesExisting = containsAny(lower, "基于这个", "基于它", "基于刚才",
+                "刚才", "刚刚", "上一条", "上一个作品", "上面这张", "上面的图",
+                "这个结果", "这张结果", "用这个", "用这张", "用刚才",
+                "把这张", "把这个", "根据这个", "根据这张", "按照这个",
+                "按照这张", "照着这个");
+        boolean asksNewImage = containsAny(lower, "重新生成", "新图", "再做一张",
+                "先生成一张", "另外生成", "换一张", "新的图片", "再加一张",
+                "生成一张图片", "生成一张图", "做一张图", "先做一张");
+        if (!usesExisting || asksNewImage) {
+            return plan;
+        }
+
+        Set<String> imageKeys = new HashSet<>();
+        boolean hasVideo = false;
+        for (AiWorkflowStepPlan step : plan.steps()) {
+            if ("CREATE_IMAGE".equalsIgnoreCase(step.type()) && step.key() != null) {
+                imageKeys.add(step.key());
+            }
+            if ("CREATE_VIDEO".equalsIgnoreCase(step.type())) {
+                hasVideo = true;
+            }
+        }
+        if (!hasVideo || imageKeys.isEmpty()) {
+            return plan;
+        }
+
+        boolean imageNeededElsewhere = plan.steps().stream()
+                .filter(step -> !"CREATE_IMAGE".equalsIgnoreCase(step.type()))
+                .filter(step -> !"CREATE_VIDEO".equalsIgnoreCase(step.type()))
+                .anyMatch(step -> (step.dependsOn() != null
+                        && step.dependsOn().stream().anyMatch(imageKeys::contains))
+                        || (step.taskFrom() != null && imageKeys.contains(step.taskFrom())));
+        if (imageNeededElsewhere) {
+            return plan;
+        }
+
+        List<AiWorkflowStepPlan> filtered = new ArrayList<>();
+        for (AiWorkflowStepPlan step : plan.steps()) {
+            if ("CREATE_IMAGE".equalsIgnoreCase(step.type())) {
+                continue;
+            }
+            List<String> deps = step.dependsOn() == null
+                    ? List.of()
+                    : step.dependsOn().stream()
+                    .filter(dep -> !imageKeys.contains(dep))
+                    .toList();
+            filtered.add(new AiWorkflowStepPlan(
+                    step.key(), step.type(), deps, step.prompt(), step.negativePrompt(),
+                    step.durationSeconds(), step.referenceFrom(), step.taskNo(),
+                    step.taskFrom(), step.voiceCode(), step.language(), step.speed(),
+                    step.format(), step.providerHint(), step.skillHint(), step.workId(),
+                    step.workType(), step.keyword()));
+        }
+        return new AiWorkflowPlan(plan.title(), filtered);
     }
 
     private String providerHint(String message, String type) {

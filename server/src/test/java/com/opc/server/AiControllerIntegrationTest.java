@@ -142,6 +142,50 @@ class AiControllerIntegrationTest {
     }
 
     @Test
+    void assistantReusesLatestImageForBasedOnThisVideoRequest() throws Exception {
+        User user = userRepository.findByUsernameAndDeletedFalse("ai-latest-ref-user")
+                .orElseGet(() -> userRepository.save(User.builder()
+                        .username("ai-latest-ref-user")
+                        .password("x")
+                        .nickname("最近结果引用测试")
+                        .role("USER")
+                        .credits(100)
+                        .status(1)
+                        .deleted(false)
+                        .build()));
+        String userToken = tokenService.issue(user.getId(), user.getUsername());
+        workRepository.save(Work.builder()
+                .userId(user.getId())
+                .title("第一张结果")
+                .type(WorkType.IMAGE)
+                .resourceUrl("/upload/ref-first.png")
+                .prompt("第一张")
+                .isPublic(false)
+                .deleted(false)
+                .build());
+        Thread.sleep(5);
+        workRepository.save(Work.builder()
+                .userId(user.getId())
+                .title("最新结果")
+                .type(WorkType.IMAGE)
+                .resourceUrl("/upload/ref-latest.png")
+                .prompt("最新结果")
+                .isPublic(false)
+                .deleted(false)
+                .build());
+
+        mockMvc.perform(post("/api/ai/assistant")
+                        .header("Authorization", "Bearer " + userToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"message\":\"基于这个生产一个一秒的视频\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.kind").value("PLAN"))
+                .andExpect(jsonPath("$.data.workflow.steps.length()").value(2))
+                .andExpect(jsonPath("$.data.workflow.steps[0].type").value("SELECT_RECENT_WORK"))
+                .andExpect(jsonPath("$.data.workflow.steps[1].type").value("CREATE_VIDEO"));
+    }
+
+    @Test
     void assistantKeepsMultiQueryRequestInChatMode() throws Exception {
         mockMvc.perform(post("/api/ai/assistant")
                         .header("Authorization", "Bearer " + token)

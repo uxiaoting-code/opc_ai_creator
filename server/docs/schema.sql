@@ -652,6 +652,42 @@ CREATE TABLE IF NOT EXISTS `t_mcp_server_call_log` (
   KEY `idx_mcp_server_call_token` (`token_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='外部MCP调用审计';
 
+-- 新 Agent Skill：任务方法、不可变版本和运行记录；与旧 t_skill 创作预设分开。
+CREATE TABLE IF NOT EXISTS `t_ai_skill_definition` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT, `code` VARCHAR(80) NOT NULL,
+  `name` VARCHAR(100) NOT NULL, `category` VARCHAR(40) NOT NULL,
+  `description` VARCHAR(500) DEFAULT NULL, `icon` VARCHAR(20) DEFAULT NULL,
+  `status` VARCHAR(20) NOT NULL, `current_version` INT NOT NULL, `published_version` INT DEFAULT NULL,
+  `created_by` VARCHAR(50) DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`), UNIQUE KEY `uk_ai_skill_code` (`code`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Agent Skill定义';
+
+CREATE TABLE IF NOT EXISTS `t_ai_skill_version` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT, `skill_id` BIGINT NOT NULL,
+  `version_no` INT NOT NULL, `instructions_md` TEXT NOT NULL,
+  `manifest_json` TEXT NOT NULL, `change_note` VARCHAR(500) DEFAULT NULL,
+  `created_by` VARCHAR(50) DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`), KEY `idx_ai_skill_version_skill` (`skill_id`, `version_no`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Agent Skill版本';
+
+CREATE TABLE IF NOT EXISTS `t_ai_skill_run` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT, `run_no` VARCHAR(48) NOT NULL,
+  `user_id` BIGINT NOT NULL, `session_no` VARCHAR(64) DEFAULT NULL,
+  `skill_code` VARCHAR(80) NOT NULL, `skill_version` INT NOT NULL,
+  `order_id` BIGINT DEFAULT NULL, `status` VARCHAR(30) NOT NULL,
+  `input_message` VARCHAR(2000) NOT NULL, `plan_json` TEXT DEFAULT NULL,
+  `result_task_id` BIGINT DEFAULT NULL, `error_msg` VARCHAR(1000) DEFAULT NULL,
+  `elapsed_ms` BIGINT DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`), UNIQUE KEY `uk_ai_skill_run_no` (`run_no`),
+  KEY `idx_ai_skill_run_user` (`user_id`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Agent Skill运行记录';
+
 -- =============================================================================
 --  21. t_knowledge_base 知识库表（管理端 P5，需求 3.4.1）
 -- =============================================================================

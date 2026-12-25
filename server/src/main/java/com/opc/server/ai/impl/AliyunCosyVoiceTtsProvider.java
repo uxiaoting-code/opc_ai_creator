@@ -4,6 +4,7 @@ import com.opc.server.ai.AiTaskRequest;
 import com.opc.server.ai.AiTaskResult;
 import com.opc.server.ai.ConfigAwareAiProvider;
 import com.opc.server.ai.ProgressListener;
+import com.opc.server.ai.ProviderConfigGuard;
 import com.opc.server.ai.ProviderNames;
 import com.opc.server.ai.ProviderRuntimeConfig;
 import com.opc.server.ai.ProviderTestResult;
@@ -64,7 +65,7 @@ public class AliyunCosyVoiceTtsProvider implements ConfigAwareAiProvider {
     private boolean isAvailable(RuntimeSettings runtime) {
         return !isBlank(runtime.apiKey())
                 && !isBlank(runtime.model())
-                && !isBlank(runtime.baseUrl())
+                && ProviderConfigGuard.isUsableBaseUrl(runtime.baseUrl())
                 && !isBlank(properties.getCreatePath());
     }
 

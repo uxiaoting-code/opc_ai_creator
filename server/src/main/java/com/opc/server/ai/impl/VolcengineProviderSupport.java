@@ -5,11 +5,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.net.URI;
-import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -26,56 +21,51 @@ import java.util.Map;
 abstract class VolcengineProviderSupport {
 
     protected final ObjectMapper objectMapper;
-    protected final HttpClient httpClient;
 
     protected VolcengineProviderSupport(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(15))
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
     }
 
-    protected HttpResponse<String> send(HttpRequest request)
+    protected LegacyHttpTransport.Response send(Request request)
             throws Exception {
-        return httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        return LegacyHttpTransport.send(
+                request.method(), request.uri(), request.body(),
+                request.headers(), request.timeout());
     }
 
-    protected HttpResponse<byte[]> sendBytes(HttpRequest request)
+    protected LegacyHttpTransport.BinaryResponse sendBytes(Request request)
             throws Exception {
-        return httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        return LegacyHttpTransport.sendBytes(
+                request.method(), request.uri(), request.body(),
+                request.headers(), request.timeout());
     }
 
-    protected HttpRequest buildRequest(String method,
-                                       String url,
-                                       String apiKey,
-                                       String authHeaderName,
-                                       String authHeaderPrefix,
-                                       String contentType,
-                                       String headersJson,
-                                       String body,
-                                       int timeoutSeconds) {
+    protected Request buildRequest(String method,
+                                   String url,
+                                   String apiKey,
+                                   String authHeaderName,
+                                   String authHeaderPrefix,
+                                   String contentType,
+                                   String headersJson,
+                                   String body,
+                                   int timeoutSeconds) {
         String safeMethod = method == null || method.isBlank() ? "POST" : method.trim().toUpperCase();
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofSeconds(Math.max(5, timeoutSeconds)));
-
-        if ("GET".equals(safeMethod)) {
-            builder.GET();
-        } else {
-            builder.method(safeMethod, HttpRequest.BodyPublishers.ofString(
-                    body == null ? "" : body, StandardCharsets.UTF_8));
-        }
-
-        builder.header("Content-Type",
+        Map<String, String> headers = new LinkedHashMap<>();
+        putHeader(headers, "Content-Type",
                 contentType == null || contentType.isBlank() ? "application/json" : contentType);
-        addHeaders(builder, headersJson);
+        addHeaders(headers, headersJson);
 
         if (apiKey != null && !apiKey.isBlank()
                 && authHeaderName != null && !authHeaderName.isBlank()) {
             String value = authHeaderPrefix == null ? apiKey : authHeaderPrefix + apiKey;
-            builder.header(authHeaderName, value);
+            putHeader(headers, authHeaderName, value);
         }
-        return builder.build();
+        return new Request(
+                URI.create(url),
+                safeMethod,
+                "GET".equals(safeMethod) ? null : (body == null ? "" : body),
+                headers,
+                Duration.ofSeconds(Math.max(5, timeoutSeconds)));
     }
 
     protected String buildUrl(String baseUrl, String path, Map<String, String> vars) {
@@ -204,7 +194,7 @@ abstract class VolcengineProviderSupport {
         return value == null ? "" : value;
     }
 
-    private void addHeaders(HttpRequest.Builder builder, String headersJson) {
+    private void addHeaders(Map<String, String> headers, String headersJson) {
         if (headersJson == null || headersJson.isBlank()) {
             return;
         }
@@ -213,7 +203,7 @@ abstract class VolcengineProviderSupport {
             if (root != null && root.isObject()) {
                 root.properties().forEach(entry -> {
                     try {
-                        builder.header(entry.getKey(), entry.getValue().asText());
+                        putHeader(headers, entry.getKey(), entry.getValue().asText());
                     } catch (Exception ignored) {
                         // Ignore invalid optional headers, not the provider call itself.
                     }
@@ -222,5 +212,23 @@ abstract class VolcengineProviderSupport {
         } catch (Exception ignored) {
             // Configuration errors are surfaced by the request result when required.
         }
+    }
+
+    private void putHeader(Map<String, String> headers, String name, String value) {
+        if (name == null || name.isBlank()) {
+            return;
+        }
+        headers.entrySet().removeIf(entry ->
+                entry.getKey().equalsIgnoreCase(name.trim()));
+        headers.put(name.trim(), value == null ? "" : value);
+    }
+
+    protected record Request(
+            URI uri,
+            String method,
+            String body,
+            Map<String, String> headers,
+            Duration timeout
+    ) {
     }
 }

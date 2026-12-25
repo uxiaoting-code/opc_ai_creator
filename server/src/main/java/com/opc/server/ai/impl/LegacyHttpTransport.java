@@ -26,11 +26,25 @@ final class LegacyHttpTransport {
     record Response(int statusCode, String body) {
     }
 
+    record BinaryResponse(int statusCode, byte[] body, String contentType) {
+    }
+
     static Response send(String method,
                          URI uri,
                          String body,
                          Map<String, String> headers,
                          Duration timeout) throws IOException {
+        BinaryResponse response = sendBytes(method, uri, body, headers, timeout);
+        return new Response(
+                response.statusCode(),
+                new String(response.body(), StandardCharsets.UTF_8));
+    }
+
+    static BinaryResponse sendBytes(String method,
+                                    URI uri,
+                                    String body,
+                                    Map<String, String> headers,
+                                    Duration timeout) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
         try {
             connection.setRequestMethod(method);
@@ -58,10 +72,15 @@ final class LegacyHttpTransport {
             InputStream responseStream = status >= 400
                     ? connection.getErrorStream()
                     : connection.getInputStream();
-            String responseBody = responseStream == null
-                    ? ""
-                    : new String(responseStream.readAllBytes(), StandardCharsets.UTF_8);
-            return new Response(status, responseBody);
+            byte[] responseBody;
+            if (responseStream == null) {
+                responseBody = new byte[0];
+            } else {
+                try (responseStream) {
+                    responseBody = responseStream.readAllBytes();
+                }
+            }
+            return new BinaryResponse(status, responseBody, connection.getContentType());
         } finally {
             connection.disconnect();
         }

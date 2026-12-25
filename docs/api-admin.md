@@ -275,6 +275,12 @@
 | `volcengine-video` | `VolcengineVideoProvider` | 火山引擎视频；读取后端环境变量 |
 | `volcengine-tts` | `VolcengineTtsProvider` | 火山引擎 TTS；读取后端环境变量 |
 
+真实 Provider（非 `mock`）保存和上架时会校验 `baseUrl`：
+
+- 拒绝 `example.com`、`api.example.com`、`your-domain`、`replace-me`、`xxxxxxxx` 等示例/占位地址；
+- 必须是有效的 `http://` 或 `https://` 地址；
+- 配置不完整或地址无效时不能设为上架，避免前台选中一个必然失败的模型通道。
+
 连通性测试响应 `data`：
 ```json
 {
@@ -784,6 +790,25 @@ PENDING → CANCELLED
 17. POST /api/creation/text-to-image         → 仍能建任务
 18. flutter run -d chrome                    → App 首页/文生图/任务/画廊仍正常
 ```
+
+---
+
+## ⑯ 创作风格与新 Agent Skill
+
+### 创作风格（旧 t_skill，保持原语义）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/admin/styles` | 全部创作风格（含下线） |
+| POST | `/api/admin/styles` | 新建草稿（默认下线） |
+| PUT | `/api/admin/styles/{id}` | 编辑 |
+| POST | `/api/admin/styles/{id}/publish` | 上线，用户端可选择 |
+| POST | `/api/admin/styles/{id}/offline` | 下线 |
+| POST | `/api/admin/styles/{id}/clone` | 复制为下线草稿 |
+
+### 新 Agent Skill（独立于 t_skill）
+
+`/api/admin/ai-skills/**` 管理 Instructions、Manifest、版本快照与发布状态，不操作旧 `t_skill` 表。详见 `docs/agent-skill.md`。
 
 ---
 

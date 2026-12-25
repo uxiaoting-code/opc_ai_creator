@@ -65,6 +65,13 @@ public class OrderController {
                 "接单成功");
     }
 
+    @PostMapping("/{id}/abandon")
+    public Result<OrderAcceptanceResponse> abandon(@PathVariable Long id) {
+        return Result.success(
+                orderService.abandonOrder(UserContext.require(), id),
+                "已放弃接单");
+    }
+
     @GetMapping("/{id}/workbench")
     public Result<WorkbenchContextResponse> workbench(@PathVariable Long id) {
         return Result.success(orderService.getWorkbench(UserContext.require(), id));

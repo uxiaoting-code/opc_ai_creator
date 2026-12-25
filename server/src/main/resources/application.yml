@@ -225,7 +225,7 @@ opc:
       api-key: ${OPC_AI_LANGCHAIN_API_KEY:}
       model-name: ${OPC_AI_LANGCHAIN_MODEL_NAME:gpt-4o-mini}
       temperature: ${OPC_AI_LANGCHAIN_TEMPERATURE:0.3}
-      max-output-tokens: ${OPC_AI_LANGCHAIN_MAX_OUTPUT_TOKENS:1200}
+      max-output-tokens: ${OPC_AI_LANGCHAIN_MAX_OUTPUT_TOKENS:4096}
       timeout-seconds: ${OPC_AI_LANGCHAIN_TIMEOUT_SECONDS:60}
       memory-window: ${OPC_AI_LANGCHAIN_MEMORY_WINDOW:12}
       # 真实模型未配置时是否退回 mock。生产环境建议改为 false。

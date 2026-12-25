@@ -8,7 +8,6 @@ import com.opc.server.dto.AiWorkflowPlanRequest;
 import com.opc.server.dto.AiWorkflowResponse;
 import com.opc.server.dto.AiWorkflowStepPlan;
 import com.opc.server.dto.AiWorkflowStepResponse;
-import com.opc.server.dto.CurrentWorkContextResponse;
 import com.opc.server.dto.OrderDetailResponse;
 import com.opc.server.dto.TaskResponse;
 import com.opc.server.dto.WalletSummaryResponse;
@@ -25,12 +24,12 @@ import com.opc.server.entity.enums.AiWorkflowStepType;
 import com.opc.server.entity.enums.SkillType;
 import com.opc.server.entity.enums.TaskStatus;
 import com.opc.server.entity.enums.TaskType;
-import com.opc.server.harness.HarnessService;
 import com.opc.server.repository.AiChatSessionRepository;
 import com.opc.server.repository.AiCreationWorkflowRepository;
 import com.opc.server.repository.AiCreationWorkflowStepRepository;
 import com.opc.server.repository.AiProviderConfigRepository;
 import com.opc.server.repository.AiTaskRepository;
+import com.opc.server.repository.MarketOrderRepository;
 import com.opc.server.repository.SkillRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -60,8 +59,9 @@ public class AiCreationWorkflowService {
     private final AiProviderConfigRepository providerConfigRepository;
     private final SkillRepository skillRepository;
     private final AiChatSessionRepository sessionRepository;
-    private final HarnessService harnessService;
+    private final AiWorkflowTaskCreator workflowTaskCreator;
     private final AiTaskRepository taskRepository;
+    private final MarketOrderRepository marketOrderRepository;
     private final WalletService walletService;
     private final OrderService orderService;
     private final WorkService workService;
@@ -74,8 +74,9 @@ public class AiCreationWorkflowService {
                                      AiProviderConfigRepository providerConfigRepository,
                                      SkillRepository skillRepository,
                                      AiChatSessionRepository sessionRepository,
-                                     HarnessService harnessService,
+                                     AiWorkflowTaskCreator workflowTaskCreator,
                                      AiTaskRepository taskRepository,
+                                     MarketOrderRepository marketOrderRepository,
                                      WalletService walletService,
                                      OrderService orderService,
                                      WorkService workService,
@@ -87,8 +88,9 @@ public class AiCreationWorkflowService {
         this.providerConfigRepository = providerConfigRepository;
         this.skillRepository = skillRepository;
         this.sessionRepository = sessionRepository;
-        this.harnessService = harnessService;
+        this.workflowTaskCreator = workflowTaskCreator;
         this.taskRepository = taskRepository;
+        this.marketOrderRepository = marketOrderRepository;
         this.walletService = walletService;
         this.orderService = orderService;
         this.workService = workService;
@@ -103,7 +105,8 @@ public class AiCreationWorkflowService {
         if (safeSteps.isEmpty()) {
             throw new BizException(ErrorCode.BAD_REQUEST, "AI 没有生成可执行的工作流步骤");
         }
-        Long orderId = resolveOrderId(userId, request.orderId());
+        // 只有调用方明确选择商单时才绑定订单。接单状态本身不会限制 AI 助手自由创作。
+        Long orderId = request.orderId();
         Long sessionId = null;
         if (request.sessionNo() != null && !request.sessionNo().isBlank()) {
             sessionId = sessionRepository
@@ -123,13 +126,13 @@ public class AiCreationWorkflowService {
                 request.audioProviderConfigId(), "AUDIO", hintFor(safeSteps, "CREATE_AUDIO"));
         Long imageSkillId = resolveSkillId(
                 request.imageSkillId(), SkillType.TEXT_TO_IMAGE,
-                skillHintFor(safeSteps, "CREATE_IMAGE"));
+                skillContextFor(safeSteps, "CREATE_IMAGE", request.message()));
         Long videoSkillId = resolveSkillId(
                 request.videoSkillId(), SkillType.IMAGE_TO_VIDEO,
-                skillHintFor(safeSteps, "CREATE_VIDEO"));
+                skillContextFor(safeSteps, "CREATE_VIDEO", request.message()));
         Long audioSkillId = resolveSkillId(
                 request.audioSkillId(), SkillType.TEXT_TO_AUDIO,
-                skillHintFor(safeSteps, "CREATE_AUDIO"));
+                skillContextFor(safeSteps, "CREATE_AUDIO", request.message()));
         AiCreationWorkflow workflow = AiCreationWorkflow.builder()
                 .workflowNo("wf_" + UUID.randomUUID().toString().replace("-", ""))
                 .userId(userId)
@@ -206,24 +209,46 @@ public class AiCreationWorkflowService {
     @Transactional
     public void advanceFromTask(Long workflowId) {
         AiCreationWorkflow workflow = workflowRepository.findById(workflowId).orElse(null);
-        if (workflow == null || Boolean.TRUE.equals(workflow.getDeleted()) || isTerminal(workflow.getStatus())) return;
+        if (workflow == null
+                || Boolean.TRUE.equals(workflow.getDeleted())
+                || workflow.getStatus() == AiWorkflowStatus.SUCCEEDED
+                || workflow.getStatus() == AiWorkflowStatus.CANCELED) {
+            return;
+        }
 
+        boolean recovered = false;
         for (AiCreationWorkflowStep step : steps(workflow)) {
-            if (step.getStatus() != AiWorkflowStepStatus.RUNNING || step.getRelatedTaskId() == null) continue;
+            if ((step.getStatus() != AiWorkflowStepStatus.RUNNING
+                    && step.getStatus() != AiWorkflowStepStatus.FAILED)
+                    || step.getRelatedTaskId() == null) {
+                continue;
+            }
             AiTask task = taskRepository.findByIdAndUserIdAndDeletedFalse(
                     step.getRelatedTaskId(), workflow.getUserId()).orElse(null);
             if (task == null) {
-                fail(workflow, step, "关联生成任务不存在");
-                return;
+                if (step.getStatus() != AiWorkflowStepStatus.FAILED) {
+                    fail(workflow, step, "关联生成任务不存在");
+                }
+                continue;
             }
             if (task.getStatus() == TaskStatus.FAILED || task.getStatus() == TaskStatus.CANCELED) {
-                fail(workflow, step, task.getErrorMsg() == null ? "生成任务失败" : task.getErrorMsg());
-                return;
+                if (step.getStatus() != AiWorkflowStepStatus.FAILED
+                        || workflow.getStatus() != AiWorkflowStatus.FAILED) {
+                    fail(workflow, step,
+                            task.getErrorMsg() == null ? "生成任务失败" : task.getErrorMsg());
+                }
+                continue;
             }
             if (task.getStatus() != TaskStatus.SUCCESS) continue;
 
             completeStep(step, toJson(TaskResponse.from(task)));
             applyTaskResult(workflow, step, task);
+            recovered = true;
+        }
+        if (workflow.getStatus() == AiWorkflowStatus.FAILED) {
+            if (!recovered) return;
+            workflow.setStatus(AiWorkflowStatus.RUNNING);
+            workflow.setErrorMsg(null);
         }
         advance(workflow);
     }
@@ -246,6 +271,9 @@ public class AiCreationWorkflowService {
                     createTaskStep(workflow, step, byKey);
                     progressed = true;
                 } catch (Exception e) {
+                    log.warn("工作流步骤执行失败 workflowNo={} step={} type={} message={}",
+                            workflow.getWorkflowNo(), step.getStepKey(), step.getStepType(),
+                            e.getMessage());
                     fail(workflow, step, e.getMessage() == null ? "步骤执行失败" : e.getMessage());
                     return;
                 }
@@ -329,38 +357,51 @@ public class AiCreationWorkflowService {
                                 AiCreationWorkflowStep step,
                                 Map<String, AiCreationWorkflowStep> byKey) {
         AiWorkflowStepPlan plan = readStep(step.getInputJson());
-        step.setStatus(AiWorkflowStepStatus.RUNNING);
-        step.setStartedAt(LocalDateTime.now());
-        stepRepository.save(step);
+        TaskType taskType;
+        Long skillId;
+        Long providerConfigId;
+        String negativePrompt;
+        String refImageUrl = null;
+        Map<String, Object> params = new LinkedHashMap<>();
 
-        AiTask task = switch (step.getStepType()) {
-            case CREATE_IMAGE -> harnessService.createTask(
-                    workflow.getUserId(), TaskType.TEXT_TO_IMAGE, workflow.getImageSkillId(),
-                    plan.prompt(), plan.negativePrompt(), null, workflow.getOrderId(),
-                    workflow.getImageProviderConfigId(), Map.of());
+        switch (step.getStepType()) {
+            case CREATE_IMAGE -> {
+                taskType = TaskType.TEXT_TO_IMAGE;
+                skillId = workflow.getImageSkillId();
+                providerConfigId = workflow.getImageProviderConfigId();
+                negativePrompt = plan.negativePrompt();
+            }
             case CREATE_VIDEO -> {
-                String imageUrl = imageReference(workflow, plan, byKey);
-                Map<String, Object> params = new LinkedHashMap<>();
-                params.put("durationSeconds", plan.durationSeconds() == null ? 5 : plan.durationSeconds());
-                yield harnessService.createTask(
-                        workflow.getUserId(), TaskType.IMAGE_TO_VIDEO, workflow.getVideoSkillId(),
-                        plan.prompt(), plan.negativePrompt(), imageUrl, workflow.getOrderId(),
-                        workflow.getVideoProviderConfigId(), params);
+                taskType = TaskType.IMAGE_TO_VIDEO;
+                skillId = workflow.getVideoSkillId();
+                providerConfigId = workflow.getVideoProviderConfigId();
+                negativePrompt = plan.negativePrompt();
+                refImageUrl = imageReference(workflow, plan, byKey);
+                params.put("durationSeconds",
+                        plan.durationSeconds() == null ? 5 : plan.durationSeconds());
             }
             case CREATE_AUDIO -> {
-                Map<String, Object> params = new LinkedHashMap<>();
-                params.put("voiceCode", plan.voiceCode() == null ? "warm_female" : plan.voiceCode());
-                params.put("language", plan.language() == null ? "zh-CN" : plan.language());
+                taskType = TaskType.TEXT_TO_AUDIO;
+                skillId = workflow.getAudioSkillId();
+                providerConfigId = workflow.getAudioProviderConfigId();
+                negativePrompt = null;
+                params.put("voiceCode",
+                        plan.voiceCode() == null ? "warm_female" : plan.voiceCode());
+                params.put("language",
+                        plan.language() == null ? "zh-CN" : plan.language());
                 params.put("speed", plan.speed() == null ? 1.0 : plan.speed());
                 params.put("format", plan.format() == null ? "MP3" : plan.format());
-                yield harnessService.createTask(
-                        workflow.getUserId(), TaskType.TEXT_TO_AUDIO, workflow.getAudioSkillId(),
-                        plan.prompt(), null, null, workflow.getOrderId(),
-                        workflow.getAudioProviderConfigId(), params);
             }
             default -> throw new IllegalStateException("非生成步骤不能创建任务");
-        };
+        }
 
+        AiTask task = workflowTaskCreator.create(
+                workflow.getUserId(), taskType, skillId,
+                plan.prompt(), negativePrompt, refImageUrl,
+                orderIdForStep(workflow, taskType), providerConfigId, params);
+
+        step.setStatus(AiWorkflowStepStatus.RUNNING);
+        step.setStartedAt(LocalDateTime.now());
         step.setRelatedTaskId(task.getId());
         stepRepository.save(step);
         switch (step.getStepType()) {
@@ -370,6 +411,27 @@ public class AiCreationWorkflowService {
             default -> { }
         }
         workflowRepository.save(workflow);
+    }
+
+    /**
+     * 商单只绑定媒体类型匹配的生成步骤。例如图片商单工作流里额外生成的视频，
+     * 按自由创作执行，不携带图片商单上下文，也不会影响图片步骤继续提交到该商单。
+     */
+    private Long orderIdForStep(AiCreationWorkflow workflow, TaskType taskType) {
+        Long orderId = workflow.getOrderId();
+        if (orderId == null) {
+            return null;
+        }
+        var order = marketOrderRepository.findById(orderId).orElse(null);
+        if (order != null
+                && order.getMediaType() != null
+                && order.getMediaType() != taskType.mediaType()) {
+            log.info("工作流 {} 按自由创作执行 {} 步骤，订单 {} 的媒体类型为 {}",
+                    workflow.getWorkflowNo(), taskType,
+                    orderId, order.getMediaType());
+            return null;
+        }
+        return orderId;
     }
 
     private WorkResponse resolveReferenceWork(Long userId, AiWorkflowStepPlan plan) {
@@ -490,13 +552,6 @@ public class AiCreationWorkflowService {
         return stepRepository.findByWorkflowIdOrderByStepNoAsc(workflow.getId());
     }
 
-    private Long resolveOrderId(Long userId, Long requestedOrderId) {
-        if (requestedOrderId != null) return requestedOrderId;
-        CurrentWorkContextResponse current = orderService.getCurrentWork(userId);
-        if (current.canGenerate() && current.order() != null) return current.order().id();
-        return null;
-    }
-
     private Long resolveProviderConfigId(Long requestedId, String type, String hint) {
         if (requestedId != null) {
             AiProviderConfig config = providerConfigRepository
@@ -528,7 +583,7 @@ public class AiCreationWorkflowService {
                 .orElse(null);
     }
 
-    private Long resolveSkillId(Long requestedId, SkillType type, String hint) {
+    private Long resolveSkillId(Long requestedId, SkillType type, String context) {
         if (requestedId != null) {
             Skill skill = skillRepository.findById(requestedId)
                     .orElseThrow(() -> new BizException(
@@ -539,17 +594,17 @@ public class AiCreationWorkflowService {
             }
             return skill.getId();
         }
-        if (hint == null || hint.isBlank()) return null;
-        return skillRepository.findByStatusAndTypeOrderBySortOrderAscIdAsc(1, type)
-                .stream()
-                .filter(skill -> matches(skill.getName(), hint)
-                        || matches(skill.getScene(), hint)
-                        || matches(skill.getDescription(), hint)
-                        || matches(skill.getProvider(), hint)
-                        || matches(skill.getModelName(), hint))
-                .map(Skill::getId)
-                .findFirst()
-                .orElse(null);
+        if (context == null || context.isBlank()) return null;
+        Skill best = null;
+        int bestScore = 0;
+        for (Skill skill : skillRepository.findByStatusAndTypeOrderBySortOrderAscIdAsc(1, type)) {
+            int score = CreativeStyleMatcher.score(skill, context);
+            if (score > bestScore) {
+                bestScore = score;
+                best = skill;
+            }
+        }
+        return best == null ? null : best.getId();
     }
 
     private String hintFor(List<AiWorkflowStepPlan> steps, String type) {
@@ -561,13 +616,17 @@ public class AiCreationWorkflowService {
                 .orElse(null);
     }
 
-    private String skillHintFor(List<AiWorkflowStepPlan> steps, String type) {
+    private String skillContextFor(List<AiWorkflowStepPlan> steps,
+                                   String type,
+                                   String inputMessage) {
         return steps.stream()
                 .filter(step -> type.equalsIgnoreCase(step.type()))
-                .map(AiWorkflowStepPlan::skillHint)
-                .filter(value -> value != null && !value.isBlank())
+                .map(step -> String.join(" ",
+                        inputMessage == null ? "" : inputMessage,
+                        step.prompt() == null ? "" : step.prompt(),
+                        step.skillHint() == null ? "" : step.skillHint()))
                 .findFirst()
-                .orElse(null);
+                .orElse(inputMessage);
     }
 
     private List<AiWorkflowStepPlan> normalizeSteps(List<AiWorkflowStepPlan> steps) {

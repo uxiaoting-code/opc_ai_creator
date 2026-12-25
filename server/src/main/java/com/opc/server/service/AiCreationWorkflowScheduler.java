@@ -38,4 +38,23 @@ public class AiCreationWorkflowScheduler {
             }
         }
     }
+
+    /**
+     * If a failed task is retried and later succeeds (for example through the
+     * video fallback), recover its workflow card instead of leaving it stuck
+     * on the old FAILED state.
+     */
+    @Scheduled(fixedDelayString = "${opc.ai.workflow.recovery-interval-ms:15000}")
+    public void recoverRetriedFailures() {
+        List<AiCreationWorkflow> workflows = workflowRepository.findByStatusInAndDeletedFalse(
+                List.of(AiWorkflowStatus.FAILED));
+        for (AiCreationWorkflow workflow : workflows) {
+            try {
+                workflowService.advanceFromTask(workflow.getId());
+            } catch (Exception e) {
+                log.warn("恢复重试后的 AI 工作流失败 workflowNo={} message={}",
+                        workflow.getWorkflowNo(), e.getMessage());
+            }
+        }
+    }
 }
