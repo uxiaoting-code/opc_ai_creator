@@ -31,7 +31,9 @@ public interface MarketOrderRepository extends JpaRepository<MarketOrder, Long> 
                and (:mediaType is null or o.mediaType = :mediaType)
                and not exists (
                    select 1 from OrderAcceptance a
-                    where a.orderId = o.id and a.userId = :userId
+                    where a.orderId = o.id
+                      and a.userId = :userId
+                      and a.status <> com.opc.server.entity.enums.AcceptanceStatus.CANCELLED
                )
              order by o.deadlineAt asc, o.id desc
             """)

@@ -30,8 +30,8 @@ class WorkbenchPage extends StatelessWidget {
       builder: (dialogContext) => AlertDialog(
         title: const Text('放弃当前接单？'),
         content: const Text(
-          '放弃后会释放订单名额并可以接新订单。已经生成的素材会保留，'
-          '但该订单不能继续提交，也不能重新接同一订单。',
+          '放弃后会释放订单名额并回到接单大厅，之后仍可重新接这个订单。'
+          '已经生成的素材会保留。',
         ),
         actions: [
           TextButton(
@@ -52,7 +52,7 @@ class WorkbenchPage extends StatelessWidget {
       context.read<CreatorFlowProvider>().clearCurrentOrder();
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: Text('已放弃接单，可以接新的订单')));
+        ..showSnackBar(const SnackBar(content: Text('已放弃接单，订单已回到接单大厅')));
       context.go('/market');
     } on ApiException catch (e) {
       if (!context.mounted) return;

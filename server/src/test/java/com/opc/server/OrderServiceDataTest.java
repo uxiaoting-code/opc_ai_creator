@@ -110,12 +110,46 @@ class OrderServiceDataTest {
         MarketOrder released = marketOrderRepository.findById(first.getId()).orElseThrow();
         assertThat(released.getTasksTaken()).isZero();
         assertThat(released.getStatus()).isEqualTo(MarketOrderStatus.OPEN);
+        assertThat(orderService.listAvailable(1L, MediaType.IMAGE, 1, 10).list())
+                .extracting(item -> item.id())
+                .contains(first.getId());
         assertThat(orderService.acceptOrder(1L, second.getId()).acceptance().status())
                 .isEqualTo(AcceptanceStatus.ACCEPTED);
         assertThatThrownBy(() -> orderService.acceptOrder(1L, first.getId()))
                 .isInstanceOf(BizException.class)
                 .extracting(ex -> ((BizException) ex).getErrorCode())
-                .isEqualTo(ErrorCode.ORDER_ALREADY_ACCEPTED);
+                .isEqualTo(ErrorCode.ORDER_ACTIVE_EXISTS);
+    }
+
+    @Test
+    void abandonedOrderCanBeReacceptedBySameUser() {
+        MarketOrder order = saveOrder(
+                "MO-T-023", MediaType.IMAGE, 1, 0,
+                LocalDateTime.now().plusHours(2));
+        var firstAcceptance = orderService.acceptOrder(1L, order.getId()).acceptance();
+
+        var abandoned = orderService.abandonOrder(1L, order.getId());
+
+        assertThat(abandoned.status()).isEqualTo(AcceptanceStatus.CANCELLED);
+        var detail = orderService.getDetail(1L, order.getId());
+        assertThat(detail.canAccept()).isTrue();
+        assertThat(detail.unavailableReason()).isNull();
+        assertThat(detail.myAcceptance().status()).isEqualTo(AcceptanceStatus.CANCELLED);
+        assertThat(orderService.listAvailable(1L, MediaType.IMAGE, 1, 10).list())
+                .extracting(item -> item.id())
+                .contains(order.getId());
+
+        var reaccepted = orderService.acceptOrder(1L, order.getId());
+
+        assertThat(reaccepted.acceptance().status()).isEqualTo(AcceptanceStatus.ACCEPTED);
+        assertThat(reaccepted.acceptance().id()).isEqualTo(firstAcceptance.id());
+        assertThat(reaccepted.acceptance().acceptanceNo())
+                .isEqualTo(firstAcceptance.acceptanceNo());
+        assertThat(reaccepted.workbench().canGenerate()).isTrue();
+        MarketOrder updated = marketOrderRepository.findById(order.getId()).orElseThrow();
+        assertThat(updated.getTasksTaken()).isEqualTo(1);
+        assertThat(updated.getStatus()).isEqualTo(MarketOrderStatus.COMPLETED);
+        assertThat(acceptanceRepository.count()).isEqualTo(1);
     }
 
     @Test

@@ -379,7 +379,8 @@ GET /api/orders/available?mediaType=IMAGE&page=1&pageSize=10
 
 返回 `data`：`PageResult<MarketOrderResponse>`。
 
-只返回 `status=OPEN`、未过截止时间、还有名额，且当前用户尚未接过的订单。
+只返回 `status=OPEN`、未过截止时间、还有名额，且当前用户没有有效接单记录的订单。
+用户主动放弃后接单状态为 `CANCELLED`，该商单会重新出现在接单大厅，可再次接取。
 
 ### 3.2 订单详情
 
@@ -418,9 +419,9 @@ POST /api/orders/{orderId}/accept
 规则：
 
 - 只有 `OPEN` 可接；
-- 同一用户同一订单只能接一次；
+- 同一用户同一订单同时只能有一条有效接单记录；放弃后状态为 `CANCELLED`，可重新接取并复用原接单记录；
 - 同一用户同时只能有 1 个 `ACCEPTED/REJECTED` 接单；`SUBMITTED` 等待审核但不阻塞新接单；
-- 接单成功后新增 `AcceptanceStatus=ACCEPTED` 的接单记录，订单 `tasksTaken+1`；仍有名额时订单继续保持 `OPEN`；
+- 首次接单成功后新增 `AcceptanceStatus=ACCEPTED` 的接单记录；放弃后重新接单复用原记录并恢复为 `ACCEPTED`，订单 `tasksTaken+1`；仍有名额时订单继续保持 `OPEN`；
 - 接单和名额扣减必须使用事务和乐观锁。
 
 失败码：`5501/5502/5503/5504/5507/5508`。
@@ -436,8 +437,8 @@ POST /api/orders/{orderId}/abandon
 - 仅 `ACCEPTED`（制作中）或 `REJECTED`（驳回待修改）允许放弃；
 - `SUBMITTED`（待审核）、`APPROVED`、`CANCELLED` 不允许放弃；
 - 放弃后接单状态变 `CANCELLED`，订单 `tasksTaken-1` 释放名额；
-- 放弃后立即可以接新的订单，但同一用户不能重新接已被自己放弃的同一订单；
-- 之前绑定该订单生成的任务会保留，但不能继续以该订单提交作品。
+- 放弃后订单重新回到接单大厅并出现在可接列表，当前用户可以重新接同一订单，也可以接其他订单；
+- 之前绑定该订单生成的任务会保留；重新接取后，该订单恢复为可创作、可提交状态。
 
 失败码：`5501/5505/5506`。
 

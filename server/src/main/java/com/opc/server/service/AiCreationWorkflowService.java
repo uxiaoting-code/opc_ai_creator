@@ -209,24 +209,46 @@ public class AiCreationWorkflowService {
     @Transactional
     public void advanceFromTask(Long workflowId) {
         AiCreationWorkflow workflow = workflowRepository.findById(workflowId).orElse(null);
-        if (workflow == null || Boolean.TRUE.equals(workflow.getDeleted()) || isTerminal(workflow.getStatus())) return;
+        if (workflow == null
+                || Boolean.TRUE.equals(workflow.getDeleted())
+                || workflow.getStatus() == AiWorkflowStatus.SUCCEEDED
+                || workflow.getStatus() == AiWorkflowStatus.CANCELED) {
+            return;
+        }
 
+        boolean recovered = false;
         for (AiCreationWorkflowStep step : steps(workflow)) {
-            if (step.getStatus() != AiWorkflowStepStatus.RUNNING || step.getRelatedTaskId() == null) continue;
+            if ((step.getStatus() != AiWorkflowStepStatus.RUNNING
+                    && step.getStatus() != AiWorkflowStepStatus.FAILED)
+                    || step.getRelatedTaskId() == null) {
+                continue;
+            }
             AiTask task = taskRepository.findByIdAndUserIdAndDeletedFalse(
                     step.getRelatedTaskId(), workflow.getUserId()).orElse(null);
             if (task == null) {
-                fail(workflow, step, "关联生成任务不存在");
-                return;
+                if (step.getStatus() != AiWorkflowStepStatus.FAILED) {
+                    fail(workflow, step, "关联生成任务不存在");
+                }
+                continue;
             }
             if (task.getStatus() == TaskStatus.FAILED || task.getStatus() == TaskStatus.CANCELED) {
-                fail(workflow, step, task.getErrorMsg() == null ? "生成任务失败" : task.getErrorMsg());
-                return;
+                if (step.getStatus() != AiWorkflowStepStatus.FAILED
+                        || workflow.getStatus() != AiWorkflowStatus.FAILED) {
+                    fail(workflow, step,
+                            task.getErrorMsg() == null ? "生成任务失败" : task.getErrorMsg());
+                }
+                continue;
             }
             if (task.getStatus() != TaskStatus.SUCCESS) continue;
 
             completeStep(step, toJson(TaskResponse.from(task)));
             applyTaskResult(workflow, step, task);
+            recovered = true;
+        }
+        if (workflow.getStatus() == AiWorkflowStatus.FAILED) {
+            if (!recovered) return;
+            workflow.setStatus(AiWorkflowStatus.RUNNING);
+            workflow.setErrorMsg(null);
         }
         advance(workflow);
     }

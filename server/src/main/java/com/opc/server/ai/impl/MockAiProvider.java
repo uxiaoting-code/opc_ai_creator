@@ -22,6 +22,7 @@ import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import javax.imageio.ImageIO;
 import javax.sound.sampled.AudioFileFormat;
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
@@ -80,6 +81,9 @@ public class MockAiProvider implements AiProvider {
 
     /** 视频高度（16:9，偶数）。 */
     private static final int VIDEO_HEIGHT = 360;
+
+    /** 有参考图时使用方形画布，避免竖版/方版服装图被横向裁掉。 */
+    private static final int REFERENCE_VIDEO_SIZE = 640;
 
     private final FileStorageService storage;
 
@@ -231,6 +235,10 @@ public class MockAiProvider implements AiProvider {
         int durationSeconds = videoDuration(request);
         int totalFrames = VIDEO_FPS * durationSeconds;
         Path target = storage.allocateFile("task_" + request.taskNo(), "mp4");
+        BufferedImage referenceImage = loadReferenceImage(request);
+        boolean usesReferenceImage = referenceImage != null;
+        int videoWidth = usesReferenceImage ? REFERENCE_VIDEO_SIZE : VIDEO_WIDTH;
+        int videoHeight = usesReferenceImage ? REFERENCE_VIDEO_SIZE : VIDEO_HEIGHT;
 
         BufferedImage cover = null;
         AWTSequenceEncoder encoder =
@@ -244,7 +252,9 @@ public class MockAiProvider implements AiProvider {
             int frame = 0;
             for (int step = 1; step <= PROGRESS_STEPS; step++) {
                 for (int i = 0; i < framesPerStep && frame < totalFrames; i++, frame++) {
-                    BufferedImage img = renderVideoFrame(request, frame, totalFrames);
+                    BufferedImage img = usesReferenceImage
+                            ? renderReferenceVideoFrame(referenceImage, frame, totalFrames)
+                            : renderVideoFrame(request, frame, totalFrames);
                     if (frame == 0) {
                         cover = img;
                     }
@@ -270,7 +280,11 @@ public class MockAiProvider implements AiProvider {
         log.info("Mock 视频生成完成 taskNo={} 帧数={} 耗时={}ms url={}",
                 request.taskNo(), totalFrames, elapsed, url);
 
-        return AiTaskResult.ok(url, coverUrl, buildVideoResultJson(request), elapsed);
+        return AiTaskResult.ok(
+                url,
+                coverUrl,
+                buildVideoResultJson(request, videoWidth, videoHeight, usesReferenceImage),
+                elapsed);
     }
 
     /**
@@ -357,15 +371,123 @@ public class MockAiProvider implements AiProvider {
         }
     }
 
-    private String buildVideoResultJson(AiTaskRequest request) {
+    private String buildVideoResultJson(AiTaskRequest request,
+                                        int width,
+                                        int height,
+                                        boolean usesReferenceImage) {
         return """
-                {"mock":true,"provider":"mock","kind":"video","model":"%s","width":%d,"height":%d,"fps":%d,"durationSec":%d}"""
+                {"mock":true,"provider":"mock","kind":"video","model":"%s","width":%d,"height":%d,"fps":%d,"durationSec":%d,"referenceAnimated":%s}"""
                 .formatted(
                         request.modelName() == null ? "mock-local" : request.modelName(),
-                        VIDEO_WIDTH,
-                        VIDEO_HEIGHT,
+                        width,
+                        height,
                         VIDEO_FPS,
-                        videoDuration(request));
+                        videoDuration(request),
+                        usesReferenceImage);
+    }
+
+    private BufferedImage loadReferenceImage(AiTaskRequest request) {
+        String value = request.referenceImageUrl() == null
+                ? ""
+                : request.referenceImageUrl().trim();
+        if (value.isEmpty()) {
+            return null;
+        }
+        String filename = localFilename(value);
+        if (filename == null) {
+            return null;
+        }
+        try {
+            byte[] bytes = storage.read(filename);
+            if (bytes == null || bytes.length == 0) {
+                return null;
+            }
+            return ImageIO.read(new ByteArrayInputStream(bytes));
+        } catch (Exception e) {
+            log.warn("Mock 视频读取参考图失败，回退为渐变动画 taskNo={}: {}",
+                    request.taskNo(), e.getMessage());
+            return null;
+        }
+    }
+
+    private String localFilename(String value) {
+        String path = value;
+        if (path.startsWith("http://") || path.startsWith("https://")) {
+            try {
+                var uri = java.net.URI.create(path);
+                String host = uri.getHost();
+                if (host == null
+                        || !(host.equalsIgnoreCase("localhost")
+                        || host.equals("127.0.0.1")
+                        || host.equals("::1"))) {
+                    return null;
+                }
+                path = uri.getPath();
+            } catch (Exception ignored) {
+                return null;
+            }
+        }
+        int query = path.indexOf('?');
+        if (query >= 0) {
+            path = path.substring(0, query);
+        }
+        if (path.startsWith("/upload/")) {
+            return path.substring("/upload/".length());
+        }
+        return null;
+    }
+
+    private BufferedImage renderReferenceVideoFrame(BufferedImage source,
+                                                    int frame,
+                                                    int totalFrames) {
+        BufferedImage image = new BufferedImage(
+                REFERENCE_VIDEO_SIZE, REFERENCE_VIDEO_SIZE, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        try {
+            g.setRenderingHint(
+                    RenderingHints.KEY_INTERPOLATION,
+                    RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            g.setRenderingHint(
+                    RenderingHints.KEY_RENDERING,
+                    RenderingHints.VALUE_RENDER_QUALITY);
+            g.setColor(new Color(244, 240, 232));
+            g.fillRect(0, 0, REFERENCE_VIDEO_SIZE, REFERENCE_VIDEO_SIZE);
+
+            double progress = totalFrames <= 1
+                    ? 0d
+                    : Math.min(1d, (double) frame / (totalFrames - 1));
+            double zoom = 1d + 0.06d * progress;
+            double fit = Math.min(
+                    (double) REFERENCE_VIDEO_SIZE / source.getWidth(),
+                    (double) REFERENCE_VIDEO_SIZE / source.getHeight());
+            double scale = fit * zoom;
+            double drawWidth = source.getWidth() * scale;
+            double drawHeight = source.getHeight() * scale;
+            double driftX = Math.sin(progress * Math.PI) * 6d;
+            double driftY = -progress * 5d;
+            double x = (REFERENCE_VIDEO_SIZE - drawWidth) / 2d + driftX;
+            double y = (REFERENCE_VIDEO_SIZE - drawHeight) / 2d + driftY;
+
+            g.drawImage(
+                    source,
+                    (int) Math.round(x),
+                    (int) Math.round(y),
+                    (int) Math.round(drawWidth),
+                    (int) Math.round(drawHeight),
+                    null);
+
+            // 柔和扫光让静态图动画更像一段商品展示视频。
+            int sweepX = (int) Math.round(
+                    -160 + (REFERENCE_VIDEO_SIZE + 320) * progress);
+            g.setColor(new Color(255, 255, 255, 20));
+            g.fillPolygon(
+                    new int[]{sweepX, sweepX + 80, sweepX + 220, sweepX + 140},
+                    new int[]{0, 0, REFERENCE_VIDEO_SIZE, REFERENCE_VIDEO_SIZE},
+                    4);
+        } finally {
+            g.dispose();
+        }
+        return image;
     }
 
     private BufferedImage renderVideoFrame(AiTaskRequest request, int frame, int totalFrames) {

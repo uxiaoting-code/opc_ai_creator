@@ -62,10 +62,9 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       if (!mounted) return;
       if (detail.myAcceptance != null) {
         context.read<CreatorFlowProvider>().setAcceptedApiOrder(
-              detail.order,
-              acceptanceStatus:
-                  detail.myAcceptance?['status'] as String?,
-            );
+          detail.order,
+          acceptanceStatus: detail.myAcceptance?['status'] as String?,
+        );
       }
       setState(() => _detail = detail);
     } on ApiException catch (e) {
@@ -82,9 +81,9 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       await _repository.accept(order.id);
       if (!mounted) return;
       context.read<CreatorFlowProvider>().setAcceptedApiOrder(
-            order,
-            acceptanceStatus: 'ACCEPTED',
-          );
+        order,
+        acceptanceStatus: 'ACCEPTED',
+      );
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(const SnackBar(content: Text('接单成功，进入创作')));
@@ -105,8 +104,8 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('放弃这个订单？'),
         content: const Text(
-          '放弃后会释放订单名额，并立即解除当前接单占用。'
-          '已经生成的素材会保留，但这个订单不能继续提交，之后也不能重新接同一订单。',
+          '放弃后会释放订单名额，订单重新回到接单大厅。'
+          '已经生成的素材会保留，之后仍可重新接这个订单。',
         ),
         actions: [
           TextButton(
@@ -176,14 +175,15 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
 
     final order = detail.order;
     final acceptanceStatus = detail.myAcceptance?['status'] as String?;
-    final accepted = acceptanceStatus != null;
+    final accepted =
+        acceptanceStatus != null && acceptanceStatus != 'CANCELLED';
     final canAccept = detail.canAccept;
     final buttonLabel = switch (acceptanceStatus) {
       'ACCEPTED' => '继续创作',
       'REJECTED' => '修改后重新提交',
       'SUBMITTED' => '查看审核进度',
       'APPROVED' => '查看审核结果',
-      'CANCELLED' => '接单已取消',
+      'CANCELLED' => canAccept ? '重新接单' : '接单已取消',
       _ => canAccept ? '立即接单' : '暂不可接',
     };
 
@@ -239,7 +239,9 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
                   ),
                 ],
               ),
-              if (!accepted && !canAccept && detail.unavailableReason != null) ...[
+              if (!accepted &&
+                  !canAccept &&
+                  detail.unavailableReason != null) ...[
                 const SizedBox(height: 14),
                 GlassPanel(
                   backgroundColor: AppColors.gold.withValues(alpha: 0.08),
@@ -332,19 +334,18 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
             'REJECTED' => '作品被驳回，可重新生成后提交',
             'SUBMITTED' => '作品已提交，等待订单方审核',
             'APPROVED' => '订单已完成，可查看审核结果',
-            'CANCELLED' => '该接单已取消',
+            'CANCELLED' =>
+              canAccept
+                  ? '放弃后名额已释放，可重新接单'
+                  : (detail.unavailableReason ?? '该接单已取消'),
             _ => canAccept ? '接单后直接进入对应创作页' : detail.unavailableReason,
           },
-          onPressed: _accepting ||
-                  acceptanceStatus == 'CANCELLED' ||
-                  (!canAccept && !accepted)
+          onPressed: _accepting || (!canAccept && !accepted)
               ? null
               : () {
                   if (acceptanceStatus == 'SUBMITTED' ||
                       acceptanceStatus == 'APPROVED') {
                     context.push('/submissions');
-                  } else if (acceptanceStatus == 'CANCELLED') {
-                    return;
                   } else if (accepted) {
                     _openCreation(order);
                   } else {

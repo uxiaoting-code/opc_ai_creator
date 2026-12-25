@@ -173,7 +173,10 @@ public class OrderService {
         LocalDateTime now = LocalDateTime.now();
         cancelExpiredActiveAcceptances(userId, now);
 
-        if (acceptanceRepository.existsByOrderIdAndUserId(orderId, userId)) {
+        OrderAcceptance existing = acceptanceRepository
+                .findByOrderIdAndUserId(orderId, userId)
+                .orElse(null);
+        if (existing != null && existing.getStatus() != AcceptanceStatus.CANCELLED) {
             throw new BizException(ErrorCode.ORDER_ALREADY_ACCEPTED);
         }
         if (hasBlockingActiveAcceptance(userId, now)) {
@@ -185,20 +188,33 @@ public class OrderService {
         validateForAccept(order, now);
 
         // 锁内再次检查，防止两个并发请求在加锁前都通过预检查。
-        if (acceptanceRepository.existsByOrderIdAndUserId(orderId, userId)) {
+        existing = acceptanceRepository
+                .findByOrderIdAndUserId(orderId, userId)
+                .orElse(null);
+        if (existing != null && existing.getStatus() != AcceptanceStatus.CANCELLED) {
             throw new BizException(ErrorCode.ORDER_ALREADY_ACCEPTED);
         }
 
         order.takeOneSlot();
         marketOrderRepository.save(order);
 
-        OrderAcceptance acceptance = OrderAcceptance.builder()
-                .acceptanceNo(nextAcceptanceNo())
-                .orderId(orderId)
-                .userId(userId)
-                .status(AcceptanceStatus.ACCEPTED)
-                .acceptedAt(now)
-                .build();
+        OrderAcceptance acceptance;
+        if (existing != null) {
+            // 放弃后重新接单时复用原记录，避免破坏同一用户同一订单的唯一约束。
+            existing.setStatus(AcceptanceStatus.ACCEPTED);
+            existing.setAcceptedAt(now);
+            existing.setSubmittedAt(null);
+            existing.setApprovedAt(null);
+            acceptance = existing;
+        } else {
+            acceptance = OrderAcceptance.builder()
+                    .acceptanceNo(nextAcceptanceNo())
+                    .orderId(orderId)
+                    .userId(userId)
+                    .status(AcceptanceStatus.ACCEPTED)
+                    .acceptedAt(now)
+                    .build();
+        }
         OrderAcceptance saved = acceptanceRepository.save(acceptance);
 
         return new AcceptOrderResponse(
@@ -297,7 +313,7 @@ public class OrderService {
         if (order.isFull()) {
             return "该订单名额已满";
         }
-        if (acceptance != null) {
+        if (acceptance != null && acceptance.getStatus() != AcceptanceStatus.CANCELLED) {
             return "你已经接过该订单";
         }
         if (hasBlockingActiveAcceptance(userId, now)) {

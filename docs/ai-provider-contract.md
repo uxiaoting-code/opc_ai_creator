@@ -163,8 +163,12 @@ For the two real Volcengine providers:
 - Missing configuration fails the task with a readable error.
 - Authentication failure fails the task.
 - Rate limiting fails the task and can be retried.
-- Failure is never silently replaced by a Mock result.
-- The existing `MockAiProvider` remains available only for explicit Mock skills.
+- 图片和音频的真实 Provider 失败时仍按失败处理，不自动伪造成功。
+- 图生视频真实 Provider 在账号未激活、模型未开通、额度/限流或通道不可用时，
+  Harness 会自动用刚才的参考图生成本地可播放的展示视频，保证演示链路不中断；
+  原供应商错误会写入日志，并在任务 `resultJson` 中保留 `fallback=true`、
+  `fallbackFrom` 和 `fallbackReason`。
+- 真实视频通道可用时始终优先调用真实通道，只有真实通道失败才进入本地兜底。
 
 ## 7. Security and Operations
 

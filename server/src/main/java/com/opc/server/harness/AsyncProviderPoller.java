@@ -33,19 +33,22 @@ public class AsyncProviderPoller {
     private final TaskStateService stateService;
     private final HarnessProperties properties;
     private final GeneratedMediaLocalizer mediaLocalizer;
+    private final VideoFallbackService videoFallbackService;
 
     public AsyncProviderPoller(AiTaskRepository taskRepository,
                                AiProviderConfigRepository providerConfigRepository,
                                AiProviderRouter providerRouter,
                                TaskStateService stateService,
                                HarnessProperties properties,
-                               GeneratedMediaLocalizer mediaLocalizer) {
+                               GeneratedMediaLocalizer mediaLocalizer,
+                               VideoFallbackService videoFallbackService) {
         this.taskRepository = taskRepository;
         this.providerConfigRepository = providerConfigRepository;
         this.providerRouter = providerRouter;
         this.stateService = stateService;
         this.properties = properties;
         this.mediaLocalizer = mediaLocalizer;
+        this.videoFallbackService = videoFallbackService;
     }
 
     @Scheduled(fixedDelayString = "${opc.harness.async-poll-interval-ms:3000}")
@@ -64,13 +67,18 @@ public class AsyncProviderPoller {
                         ? providerRouter.routeStrict(task.getProvider()).orElse(null)
                         : providerRouter.routeByConfig(toRuntimeConfig(providerConfig));
                 if (provider == null || !provider.isAvailable()) {
-                    stateService.markFailed(task.getId(),
-                            "Provider unavailable while polling: " + task.getProvider());
+                    String error = "Provider unavailable while polling: " + task.getProvider();
+                    if (!videoFallbackService.tryFallback(task, providerConfig, error)) {
+                        stateService.markFailed(task.getId(), error);
+                    }
                     continue;
                 }
                 AiTaskResult result = provider.query(task.getProviderTaskId());
                 if (!result.success()) {
-                    stateService.markFailed(task.getId(), result.errorMessage());
+                    if (!videoFallbackService.tryFallback(
+                            task, providerConfig, result.errorMessage())) {
+                        stateService.markFailed(task.getId(), result.errorMessage());
+                    }
                 } else if (result.resultUrl() != null && !result.resultUrl().isBlank()) {
                     try {
                         stateService.markSuccess(task.getId(),
@@ -87,7 +95,10 @@ public class AsyncProviderPoller {
             } catch (Exception e) {
                 log.warn("Async provider poll failed taskId={} provider={}",
                         task.getId(), task.getProvider(), e);
-                stateService.markFailed(task.getId(), "Provider polling failed: " + e.getMessage());
+                String error = "Provider polling failed: " + e.getMessage();
+                if (!videoFallbackService.tryFallback(task, null, error)) {
+                    stateService.markFailed(task.getId(), error);
+                }
             }
         }
     }
