@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import 'package:video_player/video_player.dart';
 
 import '../../core/config/app_config.dart';
 import '../../core/network/api_exception.dart';
@@ -1811,10 +1812,14 @@ class _WorkflowChatCard extends StatelessWidget {
               ),
             ],
             if (workflow.videoResultUrl != null) ...[
-              const SizedBox(height: 8),
-              SelectableText(
-                '视频：${AppConfig.resolveAssetUrl(workflow.videoResultUrl)}',
-                style: Theme.of(context).textTheme.bodySmall,
+              const SizedBox(height: 12),
+              Text(
+                '生成视频',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 7),
+              _InlineVideoResult(
+                url: AppConfig.resolveAssetUrl(workflow.videoResultUrl!),
               ),
             ],
           ],
@@ -1840,6 +1845,175 @@ class _WorkflowChatCard extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _InlineVideoResult extends StatefulWidget {
+  const _InlineVideoResult({required this.url});
+
+  final String url;
+
+  @override
+  State<_InlineVideoResult> createState() => _InlineVideoResultState();
+}
+
+class _InlineVideoResultState extends State<_InlineVideoResult> {
+  VideoPlayerController? _controller;
+  bool _loading = true;
+  bool _playing = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _InlineVideoResult oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _controller?.dispose();
+      _controller = null;
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    final controller = VideoPlayerController.networkUrl(Uri.parse(widget.url));
+    _controller = controller;
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _playing = false;
+        _error = null;
+      });
+    }
+    try {
+      await controller.initialize();
+      await controller.setLooping(true);
+      if (!mounted || _controller != controller) {
+        await controller.dispose();
+        return;
+      }
+      setState(() => _loading = false);
+    } catch (_) {
+      if (!mounted || _controller != controller) {
+        await controller.dispose();
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _error = '视频预览加载失败';
+      });
+    }
+  }
+
+  Future<void> _togglePlayback() async {
+    final controller = _controller;
+    if (controller == null || !controller.value.isInitialized) return;
+    if (controller.value.isPlaying) {
+      await controller.pause();
+      if (mounted) setState(() => _playing = false);
+      return;
+    }
+    if (controller.value.position >= controller.value.duration) {
+      await controller.seekTo(Duration.zero);
+    }
+    await controller.play();
+    if (mounted) setState(() => _playing = true);
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+      child: Container(
+        height: 220,
+        width: double.infinity,
+        color: const Color(0xFF151412),
+        child: _loading
+            ? const Center(
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: Colors.white,
+                ),
+              )
+            : _error != null || controller == null || !controller.value.isInitialized
+                ? Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          Icons.broken_image_outlined,
+                          color: Colors.white70,
+                          size: 32,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _error ?? '视频暂不可预览',
+                          style: const TextStyle(color: Colors.white70),
+                        ),
+                      ],
+                    ),
+                  )
+                : GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _togglePlayback,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Center(
+                          child: AspectRatio(
+                            aspectRatio: controller.value.aspectRatio > 0
+                                ? controller.value.aspectRatio
+                                : 16 / 9,
+                            child: VideoPlayer(controller),
+                          ),
+                        ),
+                        if (!_playing)
+                          Center(
+                            child: Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.5),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.play_arrow_rounded,
+                                color: Colors.white,
+                                size: 34,
+                              ),
+                            ),
+                          ),
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: VideoProgressIndicator(
+                            controller,
+                            allowScrubbing: true,
+                            colors: const VideoProgressColors(
+                              playedColor: AppColors.sage,
+                              bufferedColor: Colors.white38,
+                              backgroundColor: Colors.white24,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
       ),
     );
   }

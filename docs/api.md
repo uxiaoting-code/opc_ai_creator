@@ -535,7 +535,7 @@ GET /api/works
 **给前端的要点**
 
 - `type` 为 `IMAGE` / `VIDEO`，**决定用图片还是视频播放器渲染**。
-- `coverUrl` 可能为 `null`（视频有封面，图片一般没有）→ 回退用 `resourceUrl`。
+- 图片的 `coverUrl` 可以为 `null`，前端回退用 `resourceUrl`；视频优先返回 Provider 缩略图，缺失时查询层使用任务的首帧参考图作为 `coverUrl`。如果两者都没有，前端显示视频占位封面，不能把 MP4 地址交给图片组件。
 - `resourceUrl` 是**相对路径**，展示前拼 host。
 - **`width` / `height` 目前后端没有回填，恒为 `null`** —— 瀑布流如果依赖真实宽高比，
   需要在前端用一个由 id 决定的稳定伪随机比例兜底（否则每次刷新高度会乱跳）。

@@ -11,6 +11,8 @@ import '../../providers/work_provider.dart';
 import '../../widgets/premium/premium_choice_chip.dart';
 import '../../widgets/premium/premium_top_bar.dart';
 import '../../widgets/state_views.dart';
+import '../models/creator_models.dart';
+import '../widgets/creator_widgets.dart';
 
 /// 用户端「我的作品」页。
 ///
@@ -156,6 +158,12 @@ class _WorkCard extends StatelessWidget {
         ? work.coverUrl
         : (work.isVideo ? null : work.resourceUrl);
     final url = rawCover == null ? '' : AppConfig.resolveAssetUrl(rawCover);
+    final fallback = ArtworkPreview(
+      mode: work.isVideo ? CreationMode.video : CreationMode.image,
+      seed: work.id,
+      height: 210,
+      showLabel: false,
+    );
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
@@ -165,14 +173,13 @@ class _WorkCard extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             if (url.isEmpty)
-              const ColoredBox(color: AppColors.sageTint)
+              fallback
             else
               Image.network(
                 url,
                 fit: BoxFit.cover,
                 webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
-                errorBuilder: (_, _, _) =>
-                    const ColoredBox(color: AppColors.sageTint),
+                errorBuilder: (_, _, _) => fallback,
               ),
             Positioned(
               left: 8,

@@ -3,8 +3,11 @@ package com.opc.server.service;
 import com.opc.server.common.BizException;
 import com.opc.server.common.ErrorCode;
 import com.opc.server.dto.WorkResponse;
+import com.opc.server.entity.AiTask;
 import com.opc.server.entity.Skill;
 import com.opc.server.entity.Work;
+import com.opc.server.entity.enums.WorkType;
+import com.opc.server.repository.AiTaskRepository;
 import com.opc.server.repository.SkillRepository;
 import com.opc.server.repository.WorkRepository;
 import org.springframework.data.domain.PageRequest;
@@ -29,10 +32,14 @@ public class WorkService {
 
     private final WorkRepository workRepository;
     private final SkillRepository skillRepository;
+    private final AiTaskRepository taskRepository;
 
-    public WorkService(WorkRepository workRepository, SkillRepository skillRepository) {
+    public WorkService(WorkRepository workRepository,
+                       SkillRepository skillRepository,
+                       AiTaskRepository taskRepository) {
         this.workRepository = workRepository;
         this.skillRepository = skillRepository;
+        this.taskRepository = taskRepository;
     }
 
     /**
@@ -109,12 +116,37 @@ public class WorkService {
                 : skillRepository.findAllById(skillIds).stream()
                         .collect(Collectors.toMap(Skill::getId, Skill::getName));
 
+        Set<Long> missingVideoCoverTaskIds = works.stream()
+                .filter(work -> work.getType() == WorkType.VIDEO)
+                .filter(work -> isBlank(work.getCoverUrl()))
+                .map(Work::getTaskId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<Long, String> taskRefCovers = missingVideoCoverTaskIds.isEmpty()
+                ? Map.of()
+                : taskRepository.findAllById(missingVideoCoverTaskIds).stream()
+                        .filter(task -> !isBlank(task.getRefImageUrl()))
+                        .collect(Collectors.toMap(AiTask::getId, AiTask::getRefImageUrl));
+
         for (Work work : works) {
             // @Transient 字段，仅用于响应展示
             Long skillId = work.getSkillId();
             work.setSkillName(skillId == null ? null : skillNames.get(skillId));
         }
 
-        return works.stream().map(WorkResponse::from).toList();
+        return works.stream().map(work -> {
+            String coverUrl = work.getCoverUrl();
+            if (work.getType() == WorkType.VIDEO && isBlank(coverUrl)
+                    && work.getTaskId() != null) {
+                // 真实视频服务商通常不返回缩略图。图生视频的首帧参考图是最稳定的封面，
+                // 只影响接口展示，不改动任务状态机或历史作品数据。
+                coverUrl = taskRefCovers.get(work.getTaskId());
+            }
+            return WorkResponse.from(work, coverUrl);
+        }).toList();
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 }
