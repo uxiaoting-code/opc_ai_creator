@@ -9,6 +9,7 @@ import '../../core/network/api_exception.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_spacing.dart';
 import '../../data/models/task_model.dart';
+import '../../data/repositories/task_repository.dart';
 import '../data/creator_agent_skill_repository.dart';
 import '../data/creator_ai_repository.dart';
 import '../models/creator_ai.dart';
@@ -28,6 +29,7 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
       '移除紫色皮肤、无限宝石手套等现有作品特征，其他构图和光影要求尽量保留。'
       '先给我新计划，不要自动执行。';
   final _input = TextEditingController();
+  final _inputFocus = FocusNode();
   final _scroll = ScrollController();
   final List<_AssistantMessage> _messages = [
     const _AssistantMessage(
@@ -44,6 +46,7 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
   bool _sending = false;
   Timer? _workflowTimer;
   int? _workflowMessageIndex;
+  final Map<int, Timer> _agentSkillTimers = {};
   int? _chatProviderId;
   int? _imageProviderId;
   int? _imageSkillId;
@@ -66,6 +69,11 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
   @override
   void dispose() {
     _workflowTimer?.cancel();
+    for (final timer in _agentSkillTimers.values) {
+      timer.cancel();
+    }
+    _agentSkillTimers.clear();
+    _inputFocus.dispose();
     _input.dispose();
     _scroll.dispose();
     super.dispose();
@@ -186,6 +194,8 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
   Future<void> _confirmAgentSkill(_AssistantMessage message) async {
     final run = message.agentSkillRun;
     if (run == null || _sending) return;
+    final messageIndex = _messages.indexOf(message);
+    if (messageIndex < 0) return;
     final plan = run['plan'] is Map
         ? Map<String, dynamic>.from(run['plan'] as Map)
         : <String, dynamic>{};
@@ -213,7 +223,10 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
                 : null,
           );
       if (!mounted) return;
-      context.push('/result', extra: TaskModel.fromJson(raw));
+      final task = TaskModel.fromJson(raw);
+      _setAgentSkillTask(messageIndex, task);
+      _scrollToBottom();
+      _startAgentSkillPolling(messageIndex, task.id);
     } on ApiException catch (error) {
       _showError(error.message);
     } catch (error) {
@@ -221,6 +234,69 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
     } finally {
       if (mounted) setState(() => _sending = false);
     }
+  }
+
+  void _setAgentSkillTask(int messageIndex, TaskModel task) {
+    if (messageIndex < 0 || messageIndex >= _messages.length) return;
+    final current = _messages[messageIndex];
+    if (current.agentSkillRun == null) return;
+    setState(() {
+      _messages[messageIndex] = _AssistantMessage(
+        role: current.role,
+        text: current.text,
+        mock: current.mock,
+        agentSkillRun: current.agentSkillRun,
+        agentSkillTask: task,
+      );
+    });
+  }
+
+  void _startAgentSkillPolling(int messageIndex, int taskId) {
+    _agentSkillTimers.remove(messageIndex)?.cancel();
+    _agentSkillTimers[messageIndex] = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => _pollAgentSkill(messageIndex, taskId),
+    );
+    _pollAgentSkill(messageIndex, taskId);
+  }
+
+  Future<void> _pollAgentSkill(int messageIndex, int taskId) async {
+    try {
+      final fresh = await context.read<TaskRepository>().fetchDetail(taskId);
+      if (!mounted ||
+          messageIndex < 0 ||
+          messageIndex >= _messages.length ||
+          _messages[messageIndex].agentSkillRun == null) {
+        _agentSkillTimers.remove(messageIndex)?.cancel();
+        return;
+      }
+      final wasFinished =
+          _messages[messageIndex].agentSkillTask?.finished ?? false;
+      _setAgentSkillTask(messageIndex, fresh);
+      if (fresh.finished) {
+        _agentSkillTimers.remove(messageIndex)?.cancel();
+        if (!wasFinished) _scrollToBottom();
+        await _loadOptions();
+      }
+    } on ApiException catch (error) {
+      if (mounted) _showError(error.message);
+    }
+  }
+
+  void _prefillAgentSkillRefine(TaskModel task) {
+    final prompt = task.prompt?.trim() ?? '';
+    final excerpt = prompt.length > 140
+        ? '${prompt.substring(0, 140)}…'
+        : prompt;
+    final prefix = excerpt.isEmpty
+        ? '请基于刚才的生成结果继续调整，生成一个新方案：'
+        : '请基于刚才的结果继续调整，原提示词：$excerpt。我的修改要求是：';
+    _input.value = TextEditingValue(
+      text: prefix,
+      selection: TextSelection.collapsed(offset: prefix.length),
+    );
+    _inputFocus.requestFocus();
+    _scrollToBottom();
   }
 
   Future<void> _openAgentSkillPicker() async {
@@ -1015,8 +1091,19 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
                 if (message.agentSkillRun != null) {
                   return _AgentSkillChatCard(
                     run: message.agentSkillRun!,
+                    task: message.agentSkillTask,
                     busy: _sending,
                     onConfirm: () => _confirmAgentSkill(message),
+                    onOpenResult: () {
+                      final task = message.agentSkillTask;
+                      if (task != null) {
+                        context.push('/result', extra: task);
+                      }
+                    },
+                    onContinueEditing: () {
+                      final task = message.agentSkillTask;
+                      if (task != null) _prefillAgentSkillRefine(task);
+                    },
                   );
                 }
                 return _MessageBubble(message: message);
@@ -1024,7 +1111,12 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
             ),
           ),
           if (_sending) const LinearProgressIndicator(minHeight: 2),
-          _Composer(controller: _input, sending: _sending, onSend: _send),
+          _Composer(
+            controller: _input,
+            focusNode: _inputFocus,
+            sending: _sending,
+            onSend: _send,
+          ),
         ],
       ),
     );
@@ -1040,6 +1132,7 @@ class _AssistantMessage {
     this.mock = false,
     this.workflow,
     this.agentSkillRun,
+    this.agentSkillTask,
   });
 
   final _AssistantRole role;
@@ -1047,6 +1140,7 @@ class _AssistantMessage {
   final bool mock;
   final CreatorAiWorkflow? workflow;
   final Map<String, dynamic>? agentSkillRun;
+  final TaskModel? agentSkillTask;
 }
 
 class _AiGenerationSelection {
@@ -1108,16 +1202,23 @@ class _AiGenerationSelection {
 class _AgentSkillChatCard extends StatelessWidget {
   const _AgentSkillChatCard({
     required this.run,
+    required this.task,
     required this.busy,
     required this.onConfirm,
+    required this.onOpenResult,
+    required this.onContinueEditing,
   });
 
   final Map<String, dynamic> run;
+  final TaskModel? task;
   final bool busy;
   final VoidCallback onConfirm;
+  final VoidCallback onOpenResult;
+  final VoidCallback onContinueEditing;
 
   @override
   Widget build(BuildContext context) {
+    final task = this.task;
     final plan = run['plan'] is Map
         ? Map<String, dynamic>.from(run['plan'] as Map)
         : <String, dynamic>{};
@@ -1164,7 +1265,7 @@ class _AgentSkillChatCard extends StatelessWidget {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
-          if (first != null) ...[
+          if (task == null && first != null) ...[
             const SizedBox(height: 12),
             Text(
               first['title'] as String? ?? '推荐方案',
@@ -1194,8 +1295,166 @@ class _AgentSkillChatCard extends StatelessWidget {
               ),
             ),
           ],
+          if (task != null)
+            _AgentSkillTaskPanel(
+              task: task,
+              planTitle: first?['title'] as String?,
+              busy: busy,
+              onOpenResult: onOpenResult,
+              onContinueEditing: onContinueEditing,
+            ),
         ],
       ),
+    );
+  }
+}
+
+class _AgentSkillTaskPanel extends StatelessWidget {
+  const _AgentSkillTaskPanel({
+    required this.task,
+    required this.planTitle,
+    required this.busy,
+    required this.onOpenResult,
+    required this.onContinueEditing,
+  });
+
+  final TaskModel task;
+  final String? planTitle;
+  final bool busy;
+  final VoidCallback onOpenResult;
+  final VoidCallback onContinueEditing;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = switch (task.status) {
+      TaskStatus.success => AppColors.sage,
+      TaskStatus.failed => AppColors.statusFailed,
+      TaskStatus.canceled => AppColors.taupe,
+      _ => AppColors.gold,
+    };
+    final icon = switch (task.status) {
+      TaskStatus.success => Icons.check_circle_rounded,
+      TaskStatus.failed => Icons.error_rounded,
+      TaskStatus.canceled => Icons.remove_circle_outline_rounded,
+      _ => Icons.hourglass_top_rounded,
+    };
+    final hint = switch (task.status) {
+      TaskStatus.success => '结果已回到当前对话，可直接在下方继续输入修改要求。',
+      TaskStatus.failed => '可以直接在下方修改描述，再让助手继续处理。',
+      TaskStatus.canceled => '任务已取消，可在下方重新描述需求。',
+      _ => '任务已在后台执行，完成结果会直接更新在这里。',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.07),
+            borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+            border: Border.all(color: color.withValues(alpha: 0.22)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, color: color, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          task.displayStatusLabel,
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        if (planTitle != null && planTitle!.isNotEmpty)
+                          Text(
+                            '执行方案：$planTitle',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (task.status.isActive)
+                    const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  if (task.durationLabel != null)
+                    Text(
+                      task.durationLabel!,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                ],
+              ),
+              if (task.status.isActive) ...[
+                const SizedBox(height: 10),
+                LinearProgressIndicator(
+                  value: task.progress > 0 && task.progress < 100
+                      ? task.progressRatio
+                      : null,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  task.progress > 0 ? '当前进度 ${task.progress}%' : '正在排队执行',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+              if (task.status == TaskStatus.success &&
+                  task.displayImageUrl != null) ...[
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                  child: Image.network(
+                    AppConfig.resolveAssetUrl(task.displayImageUrl!),
+                    width: double.infinity,
+                    height: 190,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => const SizedBox(
+                      height: 90,
+                      child: Center(child: Text('结果预览失败，可查看完整结果')),
+                    ),
+                  ),
+                ),
+              ],
+              if (task.status == TaskStatus.failed) ...[
+                const SizedBox(height: 10),
+                Text(
+                  task.errorMsg ?? '任务生成失败',
+                  style: const TextStyle(color: AppColors.statusFailed),
+                ),
+              ],
+              const SizedBox(height: 8),
+              Text(hint, style: Theme.of(context).textTheme.bodySmall),
+              if (task.finished) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: busy ? null : onOpenResult,
+                      icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                      label: const Text('查看完整结果'),
+                    ),
+                    TextButton.icon(
+                      onPressed: busy ? null : onContinueEditing,
+                      icon: const Icon(Icons.edit_outlined, size: 17),
+                      label: Text(
+                        task.status == TaskStatus.failed ? '修改后重试' : '继续修改',
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1586,11 +1845,13 @@ String _fen(Object? value) {
 class _Composer extends StatelessWidget {
   const _Composer({
     required this.controller,
+    required this.focusNode,
     required this.sending,
     required this.onSend,
   });
 
   final TextEditingController controller;
+  final FocusNode focusNode;
   final bool sending;
   final ValueChanged<String> onSend;
 
@@ -1612,6 +1873,7 @@ class _Composer extends StatelessWidget {
             Expanded(
               child: TextField(
                 controller: controller,
+                focusNode: focusNode,
                 minLines: 1,
                 maxLines: 4,
                 maxLength: 4000,
