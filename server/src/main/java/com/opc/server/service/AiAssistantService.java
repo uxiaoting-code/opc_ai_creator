@@ -90,6 +90,10 @@ public class AiAssistantService {
                         sessionNo,
                         "还没有可用于作为视频参考的图片作品。请先生成一张图片，或上传参考图后再试。",
                         candidateWorks);
+            } else if (referencesLatestWork(request.message())) {
+                // “基于这个 / 刚才那张 / 上面这张”在对话里明确指代最近一次结果，
+                // 直接复用最新图片，避免规划器误以为没有参考图而重新生成一张。
+                scoped = withReferenceWork(scoped, candidateWorks.get(0).id());
             } else {
                 return AiAssistantResponse.clarify(
                         sessionNo,
@@ -217,7 +221,19 @@ public class AiAssistantService {
         String lower = message.toLowerCase(Locale.ROOT);
         return containsAny(lower, "最近作品", "刚才", "上一条", "上一个作品", "那张图",
                 "这张图", "参考图", "以图", "基于这个作品", "这个作品", "最近生成",
-                "最近的图", "刚才生成");
+                "最近的图", "刚才生成", "刚刚", "上面这张", "上面的图", "这个结果",
+                "这张结果", "基于这个", "基于它", "基于刚才", "用这个", "用这张",
+                "用刚才", "把这张", "把这个", "根据这个", "根据这张",
+                "按照这个", "按照这张", "照着这个");
+    }
+
+    private boolean referencesLatestWork(String message) {
+        String lower = message.toLowerCase(Locale.ROOT);
+        return containsAny(lower, "刚才", "刚刚", "上一条", "上一个作品",
+                "上面这张", "上面的图", "这个结果", "这张结果", "基于这个",
+                "基于它", "基于刚才", "用这个", "用这张", "用刚才", "把这张",
+                "把这个", "根据这个", "根据这张", "按照这个", "按照这张",
+                "照着这个", "刚生成");
     }
 
     private boolean mentionsOrderContext(String message) {

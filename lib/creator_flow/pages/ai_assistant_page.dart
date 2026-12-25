@@ -276,10 +276,38 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
       if (fresh.finished) {
         _agentSkillTimers.remove(messageIndex)?.cancel();
         if (!wasFinished) _scrollToBottom();
-        await _loadOptions();
+        if (fresh.status == TaskStatus.success && fresh.hasResult) {
+          await _refreshGeneratedReference(
+            taskId: fresh.id,
+            resultUrl: fresh.resultUrl,
+          );
+        } else {
+          await _loadOptions();
+        }
       }
     } on ApiException catch (error) {
       if (mounted) _showError(error.message);
+    }
+  }
+
+  Future<void> _refreshGeneratedReference({
+    int? taskId,
+    String? resultUrl,
+  }) async {
+    await _loadOptions();
+    if (!mounted) return;
+    CreatorAiRecentWork? generated;
+    for (final work in _options?.recentWorks ?? const <CreatorAiRecentWork>[]) {
+      if ((taskId != null && work.taskId == taskId) ||
+          (resultUrl != null &&
+              resultUrl.isNotEmpty &&
+              work.resourceUrl == resultUrl)) {
+        generated = work;
+        break;
+      }
+    }
+    if (generated != null) {
+      setState(() => _referenceWork = generated);
     }
   }
 
@@ -929,7 +957,16 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
       _replaceWorkflow(workflow);
       if (workflow.finished) {
         _workflowTimer?.cancel();
-        await _loadOptions();
+        if (workflow.imageTaskId != null &&
+            workflow.imageResultUrl != null &&
+            workflow.imageResultUrl!.isNotEmpty) {
+          await _refreshGeneratedReference(
+            taskId: workflow.imageTaskId,
+            resultUrl: workflow.imageResultUrl,
+          );
+        } else {
+          await _loadOptions();
+        }
       }
     } on ApiException catch (error) {
       if (mounted) _showError(error.message);
@@ -1339,7 +1376,8 @@ class _AgentSkillTaskPanel extends StatelessWidget {
       _ => Icons.hourglass_top_rounded,
     };
     final hint = switch (task.status) {
-      TaskStatus.success => '结果已回到当前对话，可直接在下方继续输入修改要求。',
+      TaskStatus.success =>
+        '结果已回到当前对话并设为参考，可直接说“基于这个生成视频”，或继续输入修改要求。',
       TaskStatus.failed => '可以直接在下方修改描述，再让助手继续处理。',
       TaskStatus.canceled => '任务已取消，可在下方重新描述需求。',
       _ => '任务已在后台执行，完成结果会直接更新在这里。',
