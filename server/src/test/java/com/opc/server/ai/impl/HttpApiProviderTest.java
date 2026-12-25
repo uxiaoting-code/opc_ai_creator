@@ -70,6 +70,16 @@ class HttpApiProviderTest {
     }
 
     @Test
+    void translatesCopyrightRestrictionIntoActionableMessage() {
+        String message = new HttpApiProvider(new ObjectMapper()).friendlyError(
+                "The request failed because the output image may be related to copyright "
+                        + "restrictions. Request id: 021798168454006f836aa75e744066f138d0c171bcc77791affce");
+
+        assertThat(message)
+                .contains("版权保护", "完全原创", "021798168454006f836aa75e744066f138d0c171bcc77791affce");
+    }
+
+    @Test
     void submitUsesCompatibleTransportAndParsesConfiguredResult() throws Exception {
         AtomicReference<String> requestLine = new AtomicReference<>();
         AtomicReference<String> authorization = new AtomicReference<>();

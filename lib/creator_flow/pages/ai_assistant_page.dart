@@ -23,6 +23,10 @@ class CreatorAiAssistantPage extends StatefulWidget {
 }
 
 class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
+  static const _originalRewritePrompt =
+      '请把刚才的方案改成完全原创的科幻重甲反派角色，不参考任何现有影视、游戏或动漫角色；'
+      '移除紫色皮肤、无限宝石手套等现有作品特征，其他构图和光影要求尽量保留。'
+      '先给我新计划，不要自动执行。';
   final _input = TextEditingController();
   final _scroll = ScrollController();
   final List<_AssistantMessage> _messages = [
@@ -1003,6 +1007,9 @@ class _CreatorAiAssistantPageState extends State<CreatorAiAssistantPage> {
                     busy: _sending,
                     onConfirm: () => _confirmWorkflow(message.workflow!),
                     onCancel: () => _cancelWorkflow(message.workflow!),
+                    onRewriteOriginal: () {
+                      _send(_originalRewritePrompt);
+                    },
                   );
                 }
                 if (message.agentSkillRun != null) {
@@ -1339,15 +1346,20 @@ class _WorkflowChatCard extends StatelessWidget {
     required this.busy,
     required this.onConfirm,
     required this.onCancel,
+    required this.onRewriteOriginal,
   });
 
   final CreatorAiWorkflow workflow;
   final bool busy;
   final VoidCallback onConfirm;
   final VoidCallback onCancel;
+  final VoidCallback onRewriteOriginal;
 
   @override
   Widget build(BuildContext context) {
+    final errorText = workflow.errorMsg ?? '';
+    final copyrightBlocked = errorText.toLowerCase().contains('copyright')
+        || errorText.contains('版权');
     final wallet = workflow.walletSnapshot;
     final resources = <String>[
       if (workflow.imageProviderName != null)
@@ -1468,6 +1480,14 @@ class _WorkflowChatCard extends StatelessWidget {
             Text(
               workflow.errorMsg!,
               style: const TextStyle(color: AppColors.statusFailed),
+            ),
+          ],
+          if (copyrightBlocked) ...[
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: busy ? null : onRewriteOriginal,
+              icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
+              label: const Text('改为原创角色重新规划'),
             ),
           ],
           if (workflow.succeeded) ...[

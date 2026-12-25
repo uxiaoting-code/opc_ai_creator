@@ -82,6 +82,7 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
                 if (error == null || error.isBlank()) {
                     error = "HTTP " + response.statusCode();
                 }
+                error = friendlyError(error);
                 return AiTaskResult.fail(error, elapsed);
             }
 
@@ -120,6 +121,9 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
             boolean success = isSuccess(config, response.statusCode(), root);
             if (!success && (error == null || error.isBlank())) {
                 error = "HTTP " + response.statusCode();
+            }
+            if (!success) {
+                error = friendlyError(error);
             }
             String message = success
                     ? "连通性正常，已按响应模板提取到字段"
@@ -411,6 +415,36 @@ public class HttpApiProvider implements ConfigAwareAiProvider {
                 || "false".equalsIgnoreCase(v)
                 || "0".equals(v)
                 || "null".equalsIgnoreCase(v));
+    }
+
+    /**
+     * 把服务商常见的内容限制错误转换成用户能理解、能采取行动的提示。
+     * 原始响应仍保存在 provider 测试的 rawBody 中，便于排查。
+     */
+    String friendlyError(String rawError) {
+        if (rawError == null || rawError.isBlank()) {
+            return rawError;
+        }
+        String lower = rawError.toLowerCase(java.util.Locale.ROOT);
+        if (!lower.contains("copyright")) {
+            return rawError;
+        }
+        String message = "服务商因版权保护拒绝生成：提示词或画面可能涉及受版权保护的角色或作品。"
+                + "请改为完全原创的角色、服装和装备后再试。";
+        String requestId = requestId(rawError);
+        return requestId == null ? message : message + "（请求 ID：" + requestId + "）";
+    }
+
+    private String requestId(String raw) {
+        int marker = raw.toLowerCase(java.util.Locale.ROOT).indexOf("request id:");
+        if (marker < 0) {
+            return null;
+        }
+        String tail = raw.substring(marker + "request id:".length()).trim();
+        if (tail.isEmpty()) {
+            return null;
+        }
+        return tail.split("\\s+", 2)[0];
     }
 
     private static String safe(String value) {
